@@ -236,3 +236,13 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .sheet-foot label.btn { margin: 0; display: inline-flex; color: var(--ink); font-size: 14px; }
+#list { position: relative; }
+.row { position: relative; z-index: 1; background: var(--bg); touch-action: pan-y; }
+.swipe-bg {
+  position: absolute; left: 0; right: 0; z-index: 0;
+  display: flex; align-items: center; justify-content: flex-end; padding-right: 24px;
+  background: var(--hover); color: var(--muted); font-size: 14px; font-weight: 600;
+  transition: background .15s, color .15s;
+}
+.swipe-bg.go { background: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .swipe-bg.go { color: #0d1526; } }

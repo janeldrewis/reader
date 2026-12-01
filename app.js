@@ -559,6 +559,85 @@ function importOpml(text) {
   return added;
 }
 
+/* ---------------- Swipe left to mark read ---------------- */
+{
+  const list = $('#list');
+  let sw = null, suppressClick = false;
+  const reset = () => {
+    if (!sw) return;
+    sw.row.style.transition = 'transform .2s ease';
+    sw.row.style.transform = '';
+    const bg = sw.bg;
+    setTimeout(() => bg?.remove(), 220);
+    sw = null;
+  };
+  list.addEventListener('touchstart', (e) => {
+    if (!isUnreadView() || e.touches.length !== 1) return;
+    const row = e.target.closest('.row');
+    if (!row || e.target.closest('a, .actions')) return;
+    const t = e.touches[0];
+    sw = { row, x0: t.clientX, y0: t.clientY, dx: 0, mode: null, bg: null };
+  }, { passive: true });
+  list.addEventListener('touchmove', (e) => {
+    if (!sw) return;
+    const t = e.touches[0];
+    const dx = t.clientX - sw.x0, dy = t.clientY - sw.y0;
+    if (!sw.mode) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3 && dx < 0) {
+        sw.mode = 'swipe';
+        const bg = document.createElement('div');
+        bg.className = 'swipe-bg';
+        bg.innerHTML = '<span>Read</span>';
+        bg.style.top = sw.row.offsetTop + 'px';
+        bg.style.height = sw.row.offsetHeight + 'px';
+        list.appendChild(bg);
+        sw.bg = bg;
+        sw.row.classList.add('swiping');
+        sw.row.style.transition = 'none';
+      } else if (Math.abs(dy) > 10) { sw = null; return; }
+      else return;
+    }
+    e.preventDefault();
+    sw.dx = Math.min(0, dx);
+    sw.row.style.transform = `translateX(${sw.dx}px)`;
+    sw.bg.classList.toggle('go', -sw.dx > threshold(sw.row));
+  }, { passive: false });
+  const threshold = (row) => Math.min(110, row.offsetWidth * 0.3);
+  list.addEventListener('touchend', () => {
+    if (!sw) return;
+    if (sw.mode !== 'swipe') { sw = null; return; }
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 350);
+    if (-sw.dx < threshold(sw.row)) return reset();
+    const { row, bg } = sw;
+    sw = null;
+    const id = row.dataset.id;
+    row.style.transition = 'transform .18s ease';
+    row.style.transform = 'translateX(-105%)';
+    setTimeout(() => {
+      const h = row.offsetHeight;
+      for (const el of [row, bg]) { el.style.height = h + 'px'; el.style.overflow = 'hidden'; }
+      requestAnimationFrame(() => {
+        for (const el of [row, bg]) { el.style.transition = 'height .2s ease, opacity .2s'; el.style.height = '0px'; el.style.opacity = '0'; }
+        row.style.borderBottomWidth = '0';
+      });
+      setTimeout(() => {
+        io?.unobserve(row);
+        row.remove(); bg.remove();
+        if (S.open === id) S.open = null;
+        document.querySelectorAll('#list .day').forEach((d) => { const n = d.nextElementSibling; if (!n || !n.classList.contains('row')) d.remove(); });
+        if (!document.querySelector('#list .row')) render();
+      }, 230);
+    }, 180);
+    setRead(id, true);
+    S.sessionRead.delete(id);
+    renderNav();
+    toast('Marked read', 'Undo', () => { setRead(id, false); render({ keepScroll: true }); });
+  });
+  list.addEventListener('touchcancel', reset);
+  list.addEventListener('click', (e) => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+
 /* ---------------- Setup ---------------- */
 function showSetup(msg) {
   $('#app').hidden = true;
