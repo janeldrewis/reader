@@ -791,6 +791,23 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => saveState());
 setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet: true }).catch(() => {}); }, 5 * 60e3);
 
+/* ---------------- Self-update ---------------- */
+// Home-screen apps hold onto old files. On open, compare against version.json
+// (never cached) and reload with a fresh URL when a newer build is out.
+const APP_VERSION = '5';
+async function checkUpdate() {
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const { version } = await r.json();
+    if (version && version !== APP_VERSION) {
+      await saveState();
+      location.replace(`${location.pathname}?v=${encodeURIComponent(version)}${location.hash}`);
+    }
+  } catch {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+
 /* ---------------- Start ---------------- */
 (async () => {
   if (!cfg?.token) return showSetup();
