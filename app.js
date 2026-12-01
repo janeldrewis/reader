@@ -41,9 +41,12 @@ function b64decode(b64) {
 }
 
 async function gh(path, { method = 'GET', body, raw = false, token = cfg?.token, repo = cfg?.repo } = {}) {
-  const res = await fetch(`${API}/repos/${repo}${path}`, {
+  // GitHub's API can hand back a cached copy for up to a minute; a unique
+  // query string on reads always gets the newest data.
+  const url = `${API}/repos/${repo}${path}` + (method === 'GET' ? `${path.includes('?') ? '&' : '?'}t=${Date.now()}` : '');
+  const res = await fetch(url, {
     method,
-    cache: 'no-cache',
+    cache: 'no-store',
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
@@ -543,17 +546,24 @@ function toast(msg, label, fn) {
   toastTimer = setTimeout(() => { t.hidden = true; }, fn ? 6000 : 3500);
 }
 
+let reloading = false;
 async function reload() {
+  if (reloading) return; // ignore extra taps while one is running
+  reloading = true;
   const btn = document.querySelector('[data-act="reload"]');
   btn.classList.add('spin');
+  const before = new Set(S.items.map((it) => it.id));
   try {
     await saveState();
-    if (S.pending) applyPending();
+    S.pending = null; $('#newbar').hidden = true;
     await loadAll();
-    S.sessionRead.clear(); S.limit = 120;
+    S.sessionRead.clear(); S.limit = 120; S.open = null;
     render();
+    window.scrollTo({ top: 0 });
+    const fresh = S.items.filter((it) => !before.has(it.id) && !isRead(it.id)).length;
+    toast(fresh ? `${fresh} new ${fresh === 1 ? 'story' : 'stories'}` : 'You’re up to date');
   } catch (e) { handleErr(e); }
-  finally { btn.classList.remove('spin'); }
+  finally { btn.classList.remove('spin'); reloading = false; }
 }
 async function fetchNow() {
   try {
@@ -891,7 +901,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
