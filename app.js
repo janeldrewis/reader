@@ -799,7 +799,8 @@ async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
     const { version } = await r.json();
-    if (version && version !== APP_VERSION) {
+    if (version && version !== APP_VERSION && store.get('reader.triedVersion') !== version) {
+      store.set('reader.triedVersion', version); // never loop if a reload doesn't help
       await saveState();
       location.replace(`${location.pathname}?v=${encodeURIComponent(version)}${location.hash}`);
     }
