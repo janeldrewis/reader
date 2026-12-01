@@ -1,0 +1,724 @@
+/* Reader — a small Google Reader–style feed reader.
+   Data lives in a private GitHub repo (reader-data); this page reads and writes it
+   through the GitHub API with a token kept in this browser. */
+{
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const favicon = (u) => { const h = host(u); return h ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(h)}&sz=64` : ''; };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+
+const ICON = {
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.7l5.9-.9z"/></svg>',
+  ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+/* ---------------- GitHub API ---------------- */
+const cfg = store.get('reader.cfg', null);
+const API = 'https://api.github.com';
+
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function b64decode(b64) {
+  const bin = atob(b64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function gh(path, { method = 'GET', body, raw = false, token = cfg?.token, repo = cfg?.repo } = {}) {
+  const res = await fetch(`${API}/repos/${repo}${path}`, {
+    method,
+    cache: 'no-cache',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const err = new Error(`GitHub ${res.status}`);
+    err.status = res.status;
+    try { err.detail = (await res.json()).message; } catch {}
+    throw err;
+  }
+  if (res.status === 204) return null;
+  return raw ? res.text() : res.json();
+}
+async function getRaw(path, fallback) {
+  try { return JSON.parse(await gh(`/contents/${path}`, { raw: true })); }
+  catch (e) { if (e.status === 404) return fallback; throw e; }
+}
+async function getWithSha(path, fallback) {
+  try {
+    const r = await gh(`/contents/${path}`);
+    return { data: JSON.parse(b64decode(r.content)), sha: r.sha };
+  } catch (e) { if (e.status === 404) return { data: fallback, sha: null }; throw e; }
+}
+async function put(path, data, sha, message) {
+  const r = await gh(`/contents/${path}`, {
+    method: 'PUT',
+    body: { message, content: b64encode(JSON.stringify(data, null, 1)), ...(sha ? { sha } : {}) },
+  });
+  return r.content.sha;
+}
+
+/* ---------------- State ---------------- */
+const S = {
+  items: [], byId: new Map(), feeds: {}, sources: { folders: [] }, sourcesSha: null,
+  read: [], readSet: new Set(), starred: new Set(), stateSha: null,
+  adds: { read: new Set(), star: new Set() }, removes: { read: new Set(), star: new Set() },
+  sessionRead: new Set(), view: 'all', open: null, sel: null, limit: 120,
+  meta: new Map(), openFolders: new Set(store.get('reader.openFolders', [])),
+  newestSeen: 0, pending: null,
+};
+
+function buildMeta() {
+  S.meta.clear();
+  for (const f of S.sources.folders || []) {
+    for (const s of f.feeds || []) {
+      const id = feedIdOf(s.url);
+      const st = S.feeds[id] || {};
+      S.meta.set(id, { id, url: s.url, folder: f.name, title: s.title || st.title || host(s.url), site: st.site || s.url, error: st.error || '' });
+    }
+  }
+}
+
+// Mirrors feedId() in reader-data/scripts/fetch.mjs: sha1('feed:' + url).slice(0,16)
+const idCache = new Map();
+function feedIdOf(url) { return idCache.get(url.trim()) || ''; }
+async function hashFeedIds() {
+  for (const f of S.sources.folders || []) for (const s of f.feeds || []) {
+    const u = s.url.trim();
+    if (idCache.has(u)) continue;
+    const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode('feed:' + u));
+    idCache.set(u, [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16));
+  }
+}
+
+const isRead = (id) => S.readSet.has(id);
+function setRead(id, on) {
+  if (on === isRead(id)) return;
+  if (on) { S.readSet.add(id); S.read.push(id); S.adds.read.add(id); S.removes.read.delete(id); }
+  else { S.readSet.delete(id); S.read = S.read.filter((x) => x !== id); S.removes.read.add(id); S.adds.read.delete(id); }
+  queueSave();
+}
+function setStar(id, on) {
+  if (on === S.starred.has(id)) return;
+  if (on) { S.starred.add(id); S.adds.star.add(id); S.removes.star.delete(id); }
+  else { S.starred.delete(id); S.removes.star.add(id); S.adds.star.delete(id); }
+  queueSave(400);
+}
+
+let saveTimer = null, saving = null;
+function queueSave(ms = 2500) { clearTimeout(saveTimer); saveTimer = setTimeout(saveState, ms); }
+async function saveState() {
+  clearTimeout(saveTimer);
+  if (saving) { await saving; }
+  if (!S.adds.read.size && !S.removes.read.size && !S.adds.star.size && !S.removes.star.size) return;
+  const adds = { read: new Set(S.adds.read), star: new Set(S.adds.star) };
+  const removes = { read: new Set(S.removes.read), star: new Set(S.removes.star) };
+  saving = (async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const { data, sha } = await getWithSha('data/state.json', { read: [], starred: [] });
+        const live = S.byId;
+        const read = [...(data.read || []), ...adds.read].filter((id, i, a) => !removes.read.has(id) && a.indexOf(id) === i && (!live.size || live.has(id)));
+        const starred = [...new Set([...(data.starred || []), ...adds.star])].filter((id) => !removes.star.has(id));
+        S.stateSha = await put('data/state.json', { read, starred }, sha, 'Update read state');
+        adds.read.forEach((x) => S.adds.read.delete(x)); removes.read.forEach((x) => S.removes.read.delete(x));
+        adds.star.forEach((x) => S.adds.star.delete(x)); removes.star.forEach((x) => S.removes.star.delete(x));
+        return;
+      } catch (e) {
+        if (e.status === 409 || e.status === 422) continue;
+        console.warn('save failed', e);
+        queueSave(15000);
+        return;
+      }
+    }
+  })();
+  await saving;
+  saving = null;
+}
+
+/* ---------------- Loading ---------------- */
+async function loadAll({ quiet = false } = {}) {
+  const [itemsDoc, feeds, src, st] = await Promise.all([
+    getRaw('data/items.json', { items: [] }),
+    getRaw('data/feeds.json', {}),
+    getWithSha('sources.json', { folders: [] }),
+    getWithSha('data/state.json', { read: [], starred: [] }),
+  ]);
+  S.feeds = feeds;
+  S.sources = src.data; S.sourcesSha = src.sha;
+  await hashFeedIds();
+  buildMeta();
+
+  const read = (st.data.read || []).filter((id) => !S.removes.read.has(id)).concat([...S.adds.read]);
+  S.read = [...new Set(read)];
+  S.readSet = new Set(S.read);
+  S.starred = new Set([...(st.data.starred || []), ...S.adds.star].filter((id) => !S.removes.star.has(id)));
+
+  const items = itemsDoc.items || [];
+  const newest = items.reduce((m, it) => Math.max(m, it.firstSeen || 0), 0);
+  if (quiet && S.items.length) {
+    const fresh = items.filter((it) => (it.firstSeen || 0) > S.newestSeen && !S.readSet.has(it.id));
+    S.pending = items;
+    if (fresh.length) showNewBar(fresh.length); else applyPending();
+    return;
+  }
+  setItems(items);
+  S.newestSeen = newest;
+}
+function setItems(items) {
+  S.items = items;
+  S.byId = new Map(items.map((it) => [it.id, it]));
+}
+function applyPending() {
+  if (!S.pending) return;
+  setItems(S.pending);
+  S.newestSeen = S.items.reduce((m, it) => Math.max(m, it.firstSeen || 0), 0);
+  S.pending = null;
+  $('#newbar').hidden = true;
+  S.sessionRead.clear();
+  render();
+}
+function showNewBar(n) {
+  const b = $('#newbar');
+  b.textContent = `${n} new ${n === 1 ? 'story' : 'stories'}`;
+  b.hidden = false;
+  renderNav();
+}
+
+/* ---------------- Views ---------------- */
+function parseView(hash) {
+  const h = decodeURIComponent((hash || '').replace(/^#/, ''));
+  if (h === 'starred' || h === 'recent') return h;
+  if (h.startsWith('folder/') || h.startsWith('feed/')) return h;
+  return 'all';
+}
+const isUnreadView = () => S.view !== 'starred' && S.view !== 'recent';
+
+function inView(it) {
+  const v = S.view;
+  if (v.startsWith('feed/')) return it.feed === v.slice(5);
+  if (v.startsWith('folder/')) return S.meta.get(it.feed)?.folder === v.slice(7);
+  return S.meta.has(it.feed);
+}
+function viewItems() {
+  if (S.view === 'starred') return S.items.filter((it) => S.starred.has(it.id));
+  if (S.view === 'recent') {
+    const out = [];
+    for (let i = S.read.length - 1; i >= 0 && out.length < 150; i--) { const it = S.byId.get(S.read[i]); if (it) out.push(it); }
+    return out;
+  }
+  return S.items.filter((it) => inView(it) && (!isRead(it.id) || S.sessionRead.has(it.id)));
+}
+function viewTitle() {
+  const v = S.view;
+  if (v === 'starred') return 'Starred';
+  if (v === 'recent') return 'Recently read';
+  if (v.startsWith('feed/')) return S.meta.get(v.slice(5))?.title || 'Feed';
+  if (v.startsWith('folder/')) return v.slice(7);
+  return 'All items';
+}
+function unreadCounts() {
+  const feed = new Map(), folder = new Map();
+  let all = 0;
+  for (const it of S.items) {
+    if (isRead(it.id)) continue;
+    const m = S.meta.get(it.feed);
+    if (!m) continue;
+    all++;
+    feed.set(it.feed, (feed.get(it.feed) || 0) + 1);
+    folder.set(m.folder, (folder.get(m.folder) || 0) + 1);
+  }
+  return { all, feed, folder };
+}
+
+/* ---------------- Rendering ---------------- */
+function timeAgo(ts) {
+  const d = Date.now() - ts;
+  if (d < 6e4) return 'now';
+  if (d < 36e5) return `${Math.floor(d / 6e4)}m`;
+  if (d < 864e5) return `${Math.floor(d / 36e5)}h`;
+  const dt = new Date(ts);
+  return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+function dayLabel(ts) {
+  const d = new Date(ts); d.setHours(0, 0, 0, 0);
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((t - d) / 864e5);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+function renderNav() {
+  const c = unreadCounts();
+  const n = (x) => (x ? `<span class="n">${x > 999 ? '999+' : x}</span>` : '');
+  const item = (hash, label, count, extra = '') =>
+    `<a class="nav-item${S.view === hash ? ' on' : ''}${count === 0 ? ' zero' : ''}" href="#${esc(hash)}">${extra}<span class="t">${esc(label)}</span>${n(count)}</a>`;
+  let html = item('all', 'All items', c.all) + item('starred', 'Starred', null) + item('recent', 'Recently read', null);
+  html += '<div class="nav-label">Folders</div>';
+  for (const f of S.sources.folders || []) {
+    const open = S.openFolders.has(f.name);
+    html += `<div class="folder${open ? ' open' : ''}"><button class="tw" data-fold="${esc(f.name)}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(f.name)}">${ICON.chev}</button>${item('folder/' + f.name, f.name, c.folder.get(f.name) || 0)}</div>`;
+    if (open) {
+      html += '<div class="feeds">';
+      for (const s of f.feeds || []) {
+        const m = S.meta.get(feedIdOf(s.url));
+        if (!m) continue;
+        const fav = favicon(m.site) ? `<img src="${esc(favicon(m.site))}" alt="" loading="lazy">` : '';
+        html += item('feed/' + m.id, m.title, c.feed.get(m.id) || 0, fav + (m.error ? '<span class="bad" title="' + esc(m.error) + '"></span>' : ''));
+      }
+      html += '</div>';
+    }
+  }
+  $('#nav').innerHTML = html;
+  const count = isUnreadView() ? viewItems().filter((it) => !isRead(it.id)).length : null;
+  $('#count').textContent = count ? String(count) : '';
+  document.title = c.all ? `(${c.all}) Reader` : 'Reader';
+}
+
+function rowHtml(it) {
+  const m = S.meta.get(it.feed) || { title: '', site: it.link };
+  const read = isRead(it.id);
+  const open = S.open === it.id;
+  const fav = favicon(m.site || it.link);
+  const img = safeUrl(it.image);
+  let h = `<article class="row${read ? ' read' : ''}${open ? ' open' : ''}${S.sel === it.id ? ' sel' : ''}" data-id="${esc(it.id)}">`;
+  h += `<button class="hit" data-act="toggle"><div><div class="meta">${fav ? `<img class="fav" src="${esc(fav)}" alt="" loading="lazy">` : ''}<span class="src">${esc(m.title)}</span><span>·</span><span>${esc(timeAgo(it.published))}</span>${S.starred.has(it.id) ? `<span class="st">${ICON.star}</span>` : ''}</div>`;
+  h += `<h3>${esc(it.title)}</h3>${it.snippet ? `<p class="snip">${esc(it.snippet)}</p>` : ''}</div>`;
+  h += img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span></span>';
+  h += '</button>';
+  if (open) h += bodyHtml(it, img);
+  return h + '</article>';
+}
+function bodyHtml(it, img) {
+  let content = it.content || it.snippet || '';
+  if (window.DOMPurify) {
+    content = DOMPurify.sanitize(content, { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'class', 'id', 'width', 'height'] });
+  } else content = esc(it.snippet || '');
+  const hasImg = /<img\b/i.test(content);
+  const link = safeUrl(it.link);
+  const starred = S.starred.has(it.id);
+  return `<div class="body">${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}</div>
+  <div class="actions">${link ? `<a class="pill" href="${esc(link)}" target="_blank" rel="noopener" data-act="orig">${ICON.ext}Open article</a>` : ''}
+  <button class="pill${starred ? ' on' : ''}" data-act="star">${ICON.star}${starred ? 'Starred' : 'Star'}</button>
+  <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button></div>`;
+}
+function fixBodyLinks(el) {
+  el.querySelectorAll('.body a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+  el.querySelectorAll('.body img').forEach((i) => { i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; });
+}
+
+let io = null, moreIo = null;
+function render({ keepScroll = false } = {}) {
+  const list = $('#list');
+  list.setAttribute('aria-busy', 'false');
+  $('#title').textContent = viewTitle();
+  renderNav();
+  const items = viewItems();
+  if (!S.items.length && !S.sources.folders?.length) {
+    list.innerHTML = '<div class="empty">No sources yet. Add one from <b>Sources</b>.</div>';
+    return;
+  }
+  if (!items.length) {
+    const msg = S.view === 'starred' ? 'Nothing starred yet.' : S.view === 'recent' ? 'Nothing read yet.' : '<b>All caught up</b><span>New stories arrive every 30 minutes.</span>';
+    list.innerHTML = `<div class="end">${msg}</div>`;
+    return;
+  }
+  const shown = items.slice(0, S.limit);
+  let html = '', lastDay = '';
+  const byDay = S.view !== 'recent';
+  for (const it of shown) {
+    if (byDay) { const d = dayLabel(it.published); if (d !== lastDay) { html += `<div class="day">${esc(d)}</div>`; lastDay = d; } }
+    html += rowHtml(it);
+  }
+  if (items.length > shown.length) html += '<div id="more" class="empty small">Loading more…</div>';
+  else if (isUnreadView()) html += '<div class="end"><b>You’ve reached the end</b><span>Scroll past stories to mark them read.</span></div>';
+  else html += '<div style="height:40vh"></div>';
+  const y = window.scrollY;
+  list.innerHTML = html;
+  fixBodyLinks(list);
+  if (keepScroll) window.scrollTo(0, y);
+  observe();
+}
+function rerenderRow(id) {
+  const el = document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);
+  const it = S.byId.get(id);
+  if (!el || !it) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = rowHtml(it);
+  const fresh = tmp.firstElementChild;
+  el.replaceWith(fresh);
+  fixBodyLinks(fresh);
+  if (io && isUnreadView()) io.observe(fresh);
+}
+
+function barHeight() { return $('#bar').getBoundingClientRect().height; }
+function observe() {
+  io?.disconnect(); moreIo?.disconnect();
+  if (isUnreadView()) {
+    io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) continue;
+        const top = e.rootBounds ? e.rootBounds.top : barHeight();
+        if (e.boundingClientRect.bottom <= top + 1) {
+          const id = e.target.dataset.id;
+          if (!isRead(id)) { S.sessionRead.add(id); setRead(id, true); e.target.classList.add('read'); }
+          io.unobserve(e.target);
+        }
+      }
+      renderNav();
+    }, { rootMargin: `-${Math.round(barHeight())}px 0px 0px 0px`, threshold: 0 });
+    document.querySelectorAll('.row:not(.read)').forEach((r) => io.observe(r));
+  }
+  const more = $('#more');
+  if (more) {
+    moreIo = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) { S.limit += 120; render({ keepScroll: true }); }
+    }, { rootMargin: '800px' });
+    moreIo.observe(more);
+  }
+}
+
+/* ---------------- Actions ---------------- */
+function toggleOpen(id, { scroll = false } = {}) {
+  const prev = S.open;
+  S.open = S.open === id ? null : id;
+  S.sel = id;
+  if (S.open && !isRead(id)) { S.sessionRead.add(id); setRead(id, true); }
+  if (prev && prev !== id) rerenderRow(prev);
+  rerenderRow(id);
+  document.querySelectorAll('.row.sel').forEach((r) => { if (r.dataset.id !== id) r.classList.remove('sel'); });
+  if (scroll) document.querySelector(`.row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
+  renderNav();
+}
+function move(dir, openIt) {
+  const rows = [...document.querySelectorAll('.row')];
+  if (!rows.length) return;
+  let i = rows.findIndex((r) => r.dataset.id === (S.sel || S.open));
+  i = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + dir));
+  const id = rows[i].dataset.id;
+  if (openIt) {
+    if (S.open !== id) toggleOpen(id, { scroll: true });
+    else document.querySelector(`.row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
+  } else {
+    S.sel = id;
+    rows.forEach((r) => r.classList.toggle('sel', r.dataset.id === id));
+    rows[i].scrollIntoView({ block: 'nearest' });
+  }
+}
+function markAll() {
+  const ids = viewItems().filter((it) => !isRead(it.id)).map((it) => it.id);
+  if (!ids.length) return;
+  ids.forEach((id) => setRead(id, true));
+  S.sessionRead.clear(); S.open = null;
+  render();
+  window.scrollTo(0, 0);
+  toast(`Marked ${ids.length} read`, 'Undo', () => { ids.forEach((id) => setRead(id, false)); render(); });
+}
+
+let toastTimer;
+function toast(msg, label, fn) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${label ? `<button>${esc(label)}</button>` : ''}`;
+  t.hidden = false;
+  if (fn) t.querySelector('button').onclick = () => { fn(); t.hidden = true; };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, fn ? 6000 : 3500);
+}
+
+async function reload() {
+  const btn = document.querySelector('[data-act="reload"]');
+  btn.classList.add('spin');
+  try {
+    await saveState();
+    if (S.pending) applyPending();
+    await loadAll();
+    S.sessionRead.clear(); S.limit = 120;
+    render();
+  } catch (e) { handleErr(e); }
+  finally { btn.classList.remove('spin'); }
+}
+async function fetchNow() {
+  try {
+    await gh('/actions/workflows/fetch.yml/dispatches', { method: 'POST', body: { ref: 'main' } });
+    toast('Fetching… new stories appear in about a minute');
+    setTimeout(() => loadAll({ quiet: true }).catch(() => {}), 75000);
+  } catch (e) {
+    toast(e.status === 403 ? 'Your key needs Actions: Read and write' : 'Couldn’t start a fetch');
+  }
+}
+function handleErr(e) {
+  console.error(e);
+  if (e.status === 401) { toast('Your access key was rejected'); return showSetup('That key didn’t work. It may have expired.'); }
+  if (e.status === 404) { toast('Can’t see the data repo with this key'); return; }
+  toast('Couldn’t reach GitHub');
+}
+
+/* ---------------- Sources ---------------- */
+let draft = null;
+function openSources() {
+  draft = structuredClone(S.sources);
+  draft.folders ||= [];
+  renderSources();
+  $('#src-status').textContent = '';
+  $('#sources').showModal();
+}
+function renderSources() {
+  const fsel = $('#add-folder');
+  const names = draft.folders.map((f) => f.name);
+  fsel.innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join('') + '<option value="__new">New folder…</option>';
+  let html = '';
+  draft.folders.forEach((f, fi) => {
+    html += `<div class="src-folder"><input value="${esc(f.name)}" data-rename="${fi}" aria-label="Folder name"></div>`;
+    if (!f.feeds.length) html += '<div class="srow"><span></span><span class="u">Empty</span></div>';
+    f.feeds.forEach((s, si) => {
+      const m = S.meta.get(feedIdOf(s.url));
+      const fav = favicon(m?.site || s.url);
+      html += `<div class="srow">${fav ? `<img class="fav" src="${esc(fav)}" alt="">` : '<span></span>'}<div><div class="t">${esc(s.title || m?.title || host(s.url))}</div>${m?.error ? `<div class="e">${esc(m.error)}</div>` : `<div class="u">${esc(host(s.url))}</div>`}</div>
+        <select data-move="${fi}:${si}" aria-label="Folder">${names.map((n) => `<option${n === f.name ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <button class="icon" data-del="${fi}:${si}" aria-label="Remove">${ICON.x}</button></div>`;
+    });
+  });
+  $('#src-list').innerHTML = html;
+}
+function folderNamed(name) {
+  let f = draft.folders.find((x) => x.name === name);
+  if (!f) { f = { name, feeds: [] }; draft.folders.push(f); }
+  return f;
+}
+async function saveSources(note) {
+  draft.folders = draft.folders.filter((f) => f.feeds.length || draft.folders.length === 1);
+  $('#src-status').textContent = 'Saving…';
+  try {
+    const latest = await getWithSha('sources.json', { folders: [] });
+    S.sourcesSha = await put('sources.json', draft, latest.sha, note || 'Update sources');
+    S.sources = structuredClone(draft);
+    await hashFeedIds();
+    buildMeta();
+    renderSources();
+    render({ keepScroll: true });
+    $('#src-status').textContent = 'Saved. New feeds appear in a minute or two.';
+    setTimeout(() => loadAll({ quiet: true }).catch(() => {}), 90000);
+  } catch (e) {
+    $('#src-status').textContent = 'Couldn’t save.';
+    handleErr(e);
+  }
+}
+function exportOpml() {
+  const x = (s) => esc(s);
+  let body = '';
+  for (const f of S.sources.folders || []) {
+    body += `  <outline text="${x(f.name)}" title="${x(f.name)}">\n`;
+    for (const s of f.feeds) { const m = S.meta.get(feedIdOf(s.url)); body += `    <outline type="rss" text="${x(m?.title || s.title || '')}" title="${x(m?.title || s.title || '')}" xmlUrl="${x(s.url)}" htmlUrl="${x(m?.site || '')}"/>\n`; }
+    body += '  </outline>\n';
+  }
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n <head><title>Reader subscriptions</title></head>\n <body>\n${body} </body>\n</opml>\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([xml], { type: 'text/x-opml' }));
+  a.download = 'reader.opml';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function importOpml(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  const body = doc.querySelector('body');
+  if (!body) throw new Error('Not an OPML file');
+  const have = new Set(draft.folders.flatMap((f) => f.feeds.map((s) => s.url.trim())));
+  let added = 0;
+  const walk = (el, folder) => {
+    for (const o of el.children) {
+      if (o.tagName !== 'outline') continue;
+      const url = o.getAttribute('xmlUrl');
+      if (url) {
+        if (!have.has(url.trim())) { folderNamed(folder).feeds.push({ title: o.getAttribute('title') || o.getAttribute('text') || '', url: url.trim() }); have.add(url.trim()); added++; }
+      } else walk(o, o.getAttribute('title') || o.getAttribute('text') || folder);
+    }
+  };
+  walk(body, 'Imported');
+  return added;
+}
+
+/* ---------------- Setup ---------------- */
+function showSetup(msg) {
+  $('#app').hidden = true;
+  $('#setup').hidden = false;
+  if (cfg?.repo) $('#f-repo').value = cfg.repo;
+  const err = $('#setup-err');
+  err.hidden = !msg; err.textContent = msg || '';
+}
+$('#setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const token = $('#f-token').value.trim(), repo = $('#f-repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '');
+  const btn = e.target.querySelector('button');
+  btn.disabled = true;
+  try {
+    await gh('', { token, repo });
+    store.set('reader.cfg', { token, repo });
+    location.reload();
+  } catch (err) {
+    showSetup(err.status === 401 ? 'That key didn’t work.' : err.status === 404 ? 'This key can’t see that repo.' : 'Couldn’t reach GitHub.');
+  } finally { btn.disabled = false; }
+});
+
+/* ---------------- Events ---------------- */
+function route() {
+  const v = parseView(location.hash);
+  if (v !== S.view) {
+    S.view = v; S.open = null; S.sel = null; S.limit = 120; S.sessionRead.clear();
+    render(); window.scrollTo(0, 0);
+  }
+  document.body.classList.remove('drawer'); $('#scrim').hidden = true;
+}
+window.addEventListener('hashchange', route);
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-act],[data-fold]');
+  if (!t) return;
+  if (t.dataset.fold != null) {
+    const n = t.dataset.fold;
+    S.openFolders.has(n) ? S.openFolders.delete(n) : S.openFolders.add(n);
+    store.set('reader.openFolders', [...S.openFolders]);
+    return renderNav();
+  }
+  const row = t.closest('.row');
+  const id = row?.dataset.id;
+  switch (t.dataset.act) {
+    case 'toggle': toggleOpen(id); break;
+    case 'star': setStar(id, !S.starred.has(id)); rerenderRow(id); break;
+    case 'unread': {
+      const r = !isRead(id);
+      setRead(id, r);
+      if (!r) S.sessionRead.add(id);
+      rerenderRow(id); renderNav();
+      break;
+    }
+    case 'orig': if (!isRead(id)) { S.sessionRead.add(id); setRead(id, true); renderNav(); } break;
+    case 'menu': document.body.classList.add('drawer'); $('#scrim').hidden = false; break;
+    case 'reload': reload(); break;
+    case 'markall': markAll(); break;
+    case 'fetch': fetchNow(); break;
+    case 'sources': openSources(); break;
+    case 'settings':
+      $('#set-repo').textContent = cfg.repo;
+      $('#set-last').textContent = S.newestSeen ? new Date(S.newestSeen).toLocaleString() : '—';
+      $('#settings').showModal();
+      break;
+  }
+});
+$('#scrim').addEventListener('click', () => { document.body.classList.remove('drawer'); $('#scrim').hidden = true; });
+$('#newbar').addEventListener('click', () => { applyPending(); window.scrollTo(0, 0); });
+$('#signout').addEventListener('click', () => { store.del('reader.cfg'); location.reload(); });
+
+$('#add-form').addEventListener('change', (e) => {
+  if (e.target.id !== 'add-folder' || e.target.value !== '__new') return;
+  const input = document.createElement('input');
+  input.placeholder = 'Folder name'; input.id = 'add-folder-new'; input.required = true;
+  e.target.replaceWith(input); input.focus();
+});
+$('#add-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  let url = $('#add-url').value.trim();
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  const nf = $('#add-folder-new');
+  const folder = (nf ? nf.value.trim() : $('#add-folder').value) || 'Unsorted';
+  if (nf) { const sel = document.createElement('select'); sel.id = 'add-folder'; sel.setAttribute('aria-label', 'Folder'); nf.replaceWith(sel); }
+  if (draft.folders.some((f) => f.feeds.some((s) => s.url === url))) { $('#src-status').textContent = 'Already added.'; return; }
+  folderNamed(folder).feeds.push({ title: '', url });
+  $('#add-url').value = '';
+  saveSources(`Add ${host(url)}`);
+});
+$('#src-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-del]');
+  if (!b) return;
+  const [fi, si] = b.dataset.del.split(':').map(Number);
+  const [gone] = draft.folders[fi].feeds.splice(si, 1);
+  saveSources(`Remove ${host(gone.url)}`);
+});
+$('#src-list').addEventListener('change', (e) => {
+  const mv = e.target.closest('[data-move]');
+  if (mv) {
+    const [fi, si] = mv.dataset.move.split(':').map(Number);
+    const [feed] = draft.folders[fi].feeds.splice(si, 1);
+    folderNamed(mv.value).feeds.push(feed);
+    return saveSources('Move feed');
+  }
+  const rn = e.target.closest('[data-rename]');
+  if (rn) {
+    const name = rn.value.trim();
+    const f = draft.folders[+rn.dataset.rename];
+    if (!name || name === f.name) { rn.value = f.name; return; }
+    if (draft.folders.some((x) => x.name === name)) { const into = folderNamed(name); into.feeds.push(...f.feeds); draft.folders.splice(+rn.dataset.rename, 1); }
+    else f.name = name;
+    saveSources('Rename folder');
+  }
+});
+$('#opml-in').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const n = importOpml(await file.text());
+    if (!n) { $('#src-status').textContent = 'No new feeds in that file.'; return; }
+    renderSources();
+    await saveSources(`Import ${n} feeds from OPML`);
+  } catch { $('#src-status').textContent = 'Couldn’t read that file.'; }
+});
+$('#opml-out').addEventListener('click', exportOpml);
+
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest('input, select, textarea') || document.querySelector('dialog[open]')) return;
+  const id = S.open || S.sel;
+  const k = e.key;
+  if (k === 'j') move(1, true);
+  else if (k === 'k') move(-1, true);
+  else if (k === 'n') move(1, false);
+  else if (k === 'p') move(-1, false);
+  else if ((k === 'o' || k === 'Enter') && S.sel) toggleOpen(S.sel, { scroll: true });
+  else if (k === 'v' && id) { const it = S.byId.get(id); if (safeUrl(it?.link)) { window.open(it.link, '_blank', 'noopener'); if (!isRead(id)) { setRead(id, true); S.sessionRead.add(id); rerenderRow(id); renderNav(); } } }
+  else if (k === 's' && id) { setStar(id, !S.starred.has(id)); rerenderRow(id); }
+  else if (k === 'm' && id) { const r = !isRead(id); setRead(id, r); S.sessionRead.add(id); rerenderRow(id); renderNav(); }
+  else if (k === 'A' && e.shiftKey) markAll();
+  else if (k === 'r') reload();
+  else return;
+  e.preventDefault();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveState();
+  else if (cfg) loadAll({ quiet: true }).catch(() => {});
+});
+window.addEventListener('pagehide', () => saveState());
+setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet: true }).catch(() => {}); }, 5 * 60e3);
+
+/* ---------------- Start ---------------- */
+(async () => {
+  if (!cfg?.token) return showSetup();
+  $('#app').hidden = false;
+  $('#list').innerHTML = Array.from({ length: 8 }, () => '<div class="skel"><i style="width:30%"></i><i style="width:80%"></i><i style="width:60%"></i></div>').join('');
+  S.view = parseView(location.hash);
+  try { await loadAll(); render(); }
+  catch (e) { handleErr(e); $('#list').innerHTML = '<div class="empty">Couldn’t load your feed. Try refresh.</div>'; }
+})();
+}

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reader</title>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121314" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Reader">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" hidden>
+  <aside id="side" aria-label="Feeds">
+    <div class="side-top">
+      <span class="brand">Reader</span>
+    </div>
+    <nav id="nav"></nav>
+    <div class="side-foot">
+      <button class="link" data-act="sources">Sources</button>
+      <button class="link" data-act="fetch">Fetch now</button>
+      <button class="link" data-act="settings">Settings</button>
+    </div>
+  </aside>
+  <div id="scrim" hidden></div>
+  <main id="main">
+    <header id="bar">
+      <button class="icon only-mobile" data-act="menu" aria-label="Menu">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <h1 id="title">All items</h1>
+      <span id="count"></span>
+      <span class="grow"></span>
+      <button class="icon" data-act="reload" aria-label="Refresh" title="Refresh (r)">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
+      </button>
+      <button class="icon" data-act="markall" aria-label="Mark all as read" title="Mark all as read (Shift+A)">
+        <svg viewBox="0 0 24 24"><path d="M3 12.5l4 4L15 8M10 16.5l1 0L21 7"/></svg>
+      </button>
+    </header>
+    <button id="newbar" hidden></button>
+    <div id="list" role="feed" aria-busy="true"></div>
+  </main>
+</div>
+
+<section id="setup" class="page" hidden>
+  <div class="card">
+    <h2>Connect your feed</h2>
+    <p class="muted">Paste a GitHub access key for <b>reader-data</b>. It stays on this device.</p>
+    <ol class="steps">
+      <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a fine-grained token</a></li>
+      <li>Repository access: only <b>reader-data</b></li>
+      <li>Permissions: <b>Contents</b> and <b>Actions</b> → Read and write</li>
+    </ol>
+    <form id="setup-form">
+      <label>Access key<input id="f-token" type="password" autocomplete="off" required placeholder="github_pat_…"></label>
+      <label>Data repo<input id="f-repo" value="janeldrewis/reader-data" required></label>
+      <p id="setup-err" class="err" hidden></p>
+      <button class="btn primary" type="submit">Connect</button>
+    </form>
+  </div>
+</section>
+
+<dialog id="sources">
+  <form method="dialog" class="sheet-head">
+    <h2>Sources</h2>
+    <button class="icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </form>
+  <form id="add-form" class="add">
+    <input id="add-url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Site or feed address" required>
+    <select id="add-folder" aria-label="Folder"></select>
+    <button class="btn primary">Add</button>
+  </form>
+  <div id="src-list"></div>
+  <div class="sheet-foot">
+    <label class="btn">Import OPML<input id="opml-in" type="file" accept=".opml,.xml,text/xml" hidden></label>
+    <button class="btn" id="opml-out" type="button">Export OPML</button>
+    <span class="grow"></span>
+    <span id="src-status" class="muted small"></span>
+  </div>
+</dialog>
+
+<dialog id="settings">
+  <form method="dialog" class="sheet-head">
+    <h2>Settings</h2>
+    <button class="icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </form>
+  <div class="kv"><span class="muted">Data repo</span><span id="set-repo"></span></div>
+  <div class="kv"><span class="muted">Last fetch</span><span id="set-last"></span></div>
+  <h3>Shortcuts</h3>
+  <div class="keys">
+    <span><kbd>j</kbd> <kbd>k</kbd> next / previous</span>
+    <span><kbd>o</kbd> open / close</span>
+    <span><kbd>v</kbd> view original</span>
+    <span><kbd>s</kbd> star</span>
+    <span><kbd>m</kbd> read / unread</span>
+    <span><kbd>⇧A</kbd> mark all read</span>
+    <span><kbd>r</kbd> refresh</span>
+  </div>
+  <div class="sheet-foot"><span class="grow"></span><button class="btn danger" id="signout" type="button">Disconnect this device</button></div>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
