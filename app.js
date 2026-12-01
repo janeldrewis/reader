@@ -345,7 +345,19 @@ async function loadArticle(id) {
     S.articles.set(id, a);
     S.articleMiss.delete(id);
   } catch {}
-  if (S.open === id) rerenderRow(id);
+  if (S.open === id) pinRow(id, () => rerenderRow(id));
+}
+// Run fn, then scroll so the story's top edge stays where it was on screen
+// (the browser would otherwise keep the story *below* in place and push this one up).
+function pinRow(id, fn) {
+  const sel = `.row[data-id="${CSS.escape(id)}"]`;
+  const before = document.querySelector(sel)?.getBoundingClientRect().top;
+  fn();
+  const row = document.querySelector(sel);
+  if (!row || before == null) return;
+  const top = barHeight();
+  const target = Math.max(before, top); // never leave the headline hidden under the bar
+  window.scrollBy(0, row.getBoundingClientRect().top - target);
 }
 function bodyHtml(it, img) {
   const full = S.articles.get(it.id);
@@ -476,8 +488,10 @@ function toggleOpen(id, { scroll = false } = {}) {
   S.open = S.open === id ? null : id;
   S.sel = id;
   if (S.open && !isRead(id)) { S.sessionRead.add(id); setRead(id, true); }
-  if (prev && prev !== id) rerenderRow(prev);
-  rerenderRow(id);
+  pinRow(id, () => {
+    if (prev && prev !== id) rerenderRow(prev);
+    rerenderRow(id);
+  });
   document.querySelectorAll('.row.sel').forEach((r) => { if (r.dataset.id !== id) r.classList.remove('sel'); });
   if (scroll) document.querySelector(`.row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   renderNav();
@@ -901,7 +915,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });

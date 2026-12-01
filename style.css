@@ -311,3 +311,4 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 #menu button:hover, #menu button:focus-visible { background: var(--hover); outline: none; }
 #menu button.on { font-weight: 600; }
 #menu button span { color: var(--accent); }
+#list { overflow-anchor: none; }
