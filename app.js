@@ -236,7 +236,7 @@ function parseView(hash) {
   return 'today';
 }
 // Unread lists where scrolling past a story marks it read.
-const isUnreadView = () => S.view !== 'starred' && S.view !== 'recent' && S.view !== 'today';
+const isUnreadView = () => S.view !== 'starred' && S.view !== 'recent';
 const canSwipe = () => S.view !== 'starred' && S.view !== 'recent';
 const DAY = 864e5;
 const isFresh = (it) => it.published >= Date.now() - DAY;
@@ -437,15 +437,23 @@ function renderToday(list, keepScroll) {
     const its = items.filter((it) => S.meta.get(it.feed)?.folder === f.name);
     if (!its.length) continue;
     const unread = its.filter((it) => !isRead(it.id)).length;
-    html += `<div class="sect"><a href="#${esc('folder/' + f.name)}">${esc(f.name)}</a><span class="n">${unread || ''}</span><a class="more" href="#${esc('folder/' + f.name)}">See all</a></div>`;
+    html += `<div class="sect"><a href="#${esc('folder/' + f.name)}">${esc(f.name)}</a><span class="n" data-folder="${esc(f.name)}">${unread || ''}</span><a class="more" href="#${esc('folder/' + f.name)}">See all</a></div>`;
     html += its.slice(0, 6).map(rowHtml).join('');
   }
-  html += '<div style="height:30vh"></div>';
+  html += '<div class="end"><b>You’ve reached the end</b><span>Scroll past stories to mark them read.</span></div>';
   const y = window.scrollY;
   list.innerHTML = html;
   fixBodyLinks(list);
   if (keepScroll) window.scrollTo(0, y);
   observe();
+}
+// Keep each Today section's unread number in step as stories get read.
+function updateTodayCounts() {
+  const items = viewItems();
+  document.querySelectorAll('#list .sect .n[data-folder]').forEach((n) => {
+    const k = items.filter((it) => S.meta.get(it.feed)?.folder === n.dataset.folder && !isRead(it.id)).length;
+    n.textContent = k || '';
+  });
 }
 function rerenderRow(id) {
   const el = document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);
@@ -480,6 +488,7 @@ function observe() {
         }
       }
       renderNav();
+      if (S.view === 'today') updateTodayCounts();
     }, { rootMargin: `-${Math.round(barHeight())}px 0px 0px 0px`, threshold: 0 });
     document.querySelectorAll('.row:not(.read)').forEach((r) => io.observe(r));
   }
@@ -989,7 +998,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
