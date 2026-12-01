@@ -180,11 +180,18 @@ async function loadAll({ quiet = false } = {}) {
   if (quiet && S.items.length) {
     const fresh = items.filter((it) => (it.firstSeen || 0) > S.newestSeen && !S.readSet.has(it.id));
     S.pending = items;
-    if (fresh.length) showNewBar(fresh.length); else applyPending();
+    if (fresh.length) showNewBar(fresh.length);
+    else { S.pending = null; setItems(mergeKeep(items)); renderNav(); } // swap data quietly; never redraw under the reader
     return;
   }
   setItems(items);
   S.newestSeen = newest;
+}
+// Keep stories that are on screen even if the new data dropped them.
+function mergeKeep(items) {
+  const have = new Set(items.map((it) => it.id));
+  const extra = [...document.querySelectorAll('#list .row')].map((r) => S.byId.get(r.dataset.id)).filter((it) => it && !have.has(it.id));
+  return extra.length ? items.concat(extra) : items;
 }
 function setItems(items) {
   S.items = items;
@@ -374,12 +381,18 @@ function rerenderRow(id) {
 }
 
 function barHeight() { return $('#bar').getBoundingClientRect().height; }
+// Rows already above the top edge when the list is drawn (after a refresh, an
+// undo, or a scroll restore) were never scrolled past by you, so never mark them.
+let aboveAtRender = new Set();
 function observe() {
   io?.disconnect(); moreIo?.disconnect();
+  const top = barHeight();
+  aboveAtRender = new Set([...document.querySelectorAll('#list .row')].filter((r) => r.getBoundingClientRect().bottom <= top + 1).map((r) => r.dataset.id));
   if (isUnreadView()) {
     io = new IntersectionObserver((entries) => {
       for (const e of entries) {
-        if (e.isIntersecting) continue;
+        if (e.isIntersecting) { aboveAtRender.delete(e.target.dataset.id); continue; }
+        if (aboveAtRender.has(e.target.dataset.id)) continue;
         const top = e.rootBounds ? e.rootBounds.top : barHeight();
         if (e.boundingClientRect.bottom <= top + 1) {
           const id = e.target.dataset.id;
@@ -794,7 +807,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -807,9 +820,14 @@ async function checkUpdate() {
   } catch {}
 }
 checkUpdate();
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 30 * 60e3) checkUpdate();
+});
 
 /* ---------------- Start ---------------- */
+try { history.scrollRestoration = 'manual'; } catch {}
 (async () => {
   if (!cfg?.token) return showSetup();
   $('#app').hidden = false;
