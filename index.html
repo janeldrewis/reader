@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <div id="app" hidden>
@@ -37,10 +37,13 @@
       <h1 id="title">All items</h1>
       <span id="count"></span>
       <span class="grow"></span>
+      <button class="icon" data-act="layout" aria-label="Layout" title="Layout">
+        <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="5" rx="1.5"/><rect x="4" y="14" width="7" height="5" rx="1.5"/><rect x="13" y="14" width="7" height="5" rx="1.5"/></svg>
+      </button>
       <button class="icon" data-act="reload" aria-label="Refresh" title="Refresh (r)">
         <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
       </button>
-      <button class="icon" data-act="markall" aria-label="Mark all as read" title="Mark all as read (Shift+A)">
+      <button class="icon" data-act="markall" aria-label="Mark as read" title="Mark as read (Shift+A marks all)">
         <svg viewBox="0 0 24 24"><path d="M3 12.5l4 4L15 8M10 16.5l1 0L21 7"/></svg>
       </button>
     </header>
@@ -106,9 +109,10 @@
   <div class="sheet-foot"><span class="grow"></span><button class="btn danger" id="signout" type="button">Disconnect this device</button></div>
 </dialog>
 
+<div id="menu" role="menu" hidden></div>
 <div id="toast" role="status" hidden></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
-<script src="app.js?v=6"></script>
+<script src="purify.min.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

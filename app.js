@@ -87,6 +87,8 @@ const S = {
   sessionRead: new Set(), view: 'all', open: null, sel: null, limit: 120,
   meta: new Map(), openFolders: new Set(store.get('reader.openFolders', [])),
   newestSeen: 0, pending: null,
+  layout: store.get('reader.layout', 'magazine'),
+  articles: new Map(), articleMiss: new Set(),
 };
 
 function buildMeta() {
@@ -216,11 +218,15 @@ function showNewBar(n) {
 /* ---------------- Views ---------------- */
 function parseView(hash) {
   const h = decodeURIComponent((hash || '').replace(/^#/, ''));
-  if (h === 'starred' || h === 'recent') return h;
+  if (h === 'starred' || h === 'recent' || h === 'all') return h;
   if (h.startsWith('folder/') || h.startsWith('feed/')) return h;
-  return 'all';
+  return 'today';
 }
-const isUnreadView = () => S.view !== 'starred' && S.view !== 'recent';
+// Unread lists where scrolling past a story marks it read.
+const isUnreadView = () => S.view !== 'starred' && S.view !== 'recent' && S.view !== 'today';
+const canSwipe = () => S.view !== 'starred' && S.view !== 'recent';
+const DAY = 864e5;
+const isFresh = (it) => it.published >= Date.now() - DAY;
 
 function inView(it) {
   const v = S.view;
@@ -235,28 +241,31 @@ function viewItems() {
     for (let i = S.read.length - 1; i >= 0 && out.length < 150; i--) { const it = S.byId.get(S.read[i]); if (it) out.push(it); }
     return out;
   }
+  if (S.view === 'today') return S.items.filter((it) => S.meta.has(it.feed) && isFresh(it) && (!isRead(it.id) || S.sessionRead.has(it.id)));
   return S.items.filter((it) => inView(it) && (!isRead(it.id) || S.sessionRead.has(it.id)));
 }
 function viewTitle() {
   const v = S.view;
   if (v === 'starred') return 'Starred';
   if (v === 'recent') return 'Recently read';
+  if (v === 'today') return 'Today';
   if (v.startsWith('feed/')) return S.meta.get(v.slice(5))?.title || 'Feed';
   if (v.startsWith('folder/')) return v.slice(7);
   return 'All items';
 }
 function unreadCounts() {
   const feed = new Map(), folder = new Map();
-  let all = 0;
+  let all = 0, today = 0;
   for (const it of S.items) {
     if (isRead(it.id)) continue;
     const m = S.meta.get(it.feed);
     if (!m) continue;
     all++;
+    if (isFresh(it)) today++;
     feed.set(it.feed, (feed.get(it.feed) || 0) + 1);
     folder.set(m.folder, (folder.get(m.folder) || 0) + 1);
   }
-  return { all, feed, folder };
+  return { all, today, feed, folder };
 }
 
 /* ---------------- Rendering ---------------- */
@@ -282,7 +291,7 @@ function renderNav() {
   const n = (x) => (x ? `<span class="n">${x > 999 ? '999+' : x}</span>` : '');
   const item = (hash, label, count, extra = '') =>
     `<a class="nav-item${S.view === hash ? ' on' : ''}${count === 0 ? ' zero' : ''}" href="#${esc(hash)}">${extra}<span class="t">${esc(label)}</span>${n(count)}</a>`;
-  let html = item('all', 'All items', c.all) + item('starred', 'Starred', null) + item('recent', 'Recently read', null);
+  let html = item('today', 'Today', c.today) + item('all', 'All items', c.all) + item('starred', 'Starred', null) + item('recent', 'Recently read', null);
   html += '<div class="nav-label">Folders</div>';
   for (const f of S.sources.folders || []) {
     const open = S.openFolders.has(f.name);
@@ -299,7 +308,7 @@ function renderNav() {
     }
   }
   $('#nav').innerHTML = html;
-  const count = isUnreadView() ? viewItems().filter((it) => !isRead(it.id)).length : null;
+  const count = canSwipe() ? viewItems().filter((it) => !isRead(it.id)).length : null;
   $('#count').textContent = count ? String(count) : '';
   document.title = c.all ? `(${c.all}) Reader` : 'Reader';
 }
@@ -311,6 +320,11 @@ function rowHtml(it) {
   const fav = favicon(m.site || it.link);
   const img = safeUrl(it.image);
   let h = `<article class="row${read ? ' read' : ''}${open ? ' open' : ''}${S.sel === it.id ? ' sel' : ''}" data-id="${esc(it.id)}">`;
+  if (S.layout === 'titles') {
+    h += `<button class="hit line" data-act="toggle">${fav ? `<img class="fav" src="${esc(fav)}" alt="" loading="lazy">` : '<span></span>'}<span class="src">${esc(m.title)}</span><span class="ttl">${S.starred.has(it.id) ? `<span class="st">${ICON.star}</span>` : ''}${esc(it.title)}</span><span class="tm">${esc(timeAgo(it.published))}</span></button>`;
+    if (open) h += bodyHtml(it, img);
+    return h + '</article>';
+  }
   h += `<button class="hit" data-act="toggle"><div><div class="meta">${fav ? `<img class="fav" src="${esc(fav)}" alt="" loading="lazy">` : ''}<span class="src">${esc(m.title)}</span><span>·</span><span>${esc(timeAgo(it.published))}</span>${S.starred.has(it.id) ? `<span class="st">${ICON.star}</span>` : ''}</div>`;
   h += `<h3>${esc(it.title)}</h3>${it.snippet ? `<p class="snip">${esc(it.snippet)}</p>` : ''}</div>`;
   h += img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span></span>';
@@ -318,15 +332,31 @@ function rowHtml(it) {
   if (open) h += bodyHtml(it, img);
   return h + '</article>';
 }
+const PAYWALL = /(^|\.)(nytimes\.com|theathletic\.com|wsj\.com|news\.google\.com|bloomberg\.com|ft\.com|washingtonpost\.com|economist\.com)$/i;
+const canHaveArticle = (it) => /^https?:/.test(it.link || '') && !PAYWALL.test(host(it.link));
+async function loadArticle(id) {
+  if (S.articles.has(id) || S.articleMiss.has(id)) return;
+  S.articleMiss.add(id); // also marks "in flight"
+  try {
+    const a = JSON.parse(await gh(`/contents/${encodeURIComponent(id)}.json?ref=articles`, { raw: true }));
+    S.articles.set(id, a);
+    S.articleMiss.delete(id);
+  } catch {}
+  if (S.open === id) rerenderRow(id);
+}
 function bodyHtml(it, img) {
-  let content = it.content || it.snippet || '';
+  const full = S.articles.get(it.id);
+  const pending = !full && canHaveArticle(it) && !S.articleMiss.has(it.id);
+  if (pending) setTimeout(() => loadArticle(it.id));
+  let content = full ? full.html : (it.content || it.snippet || '');
   if (window.DOMPurify) {
     content = DOMPurify.sanitize(content, { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'class', 'id', 'width', 'height'] });
   } else content = esc(it.snippet || '');
   const hasImg = /<img\b/i.test(content);
   const link = safeUrl(it.link);
   const starred = S.starred.has(it.id);
-  return `<div class="body">${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}</div>
+  const info = full ? `<div class="byline">${[full.byline, full.words ? `${Math.max(1, Math.round(full.words / 230))} min read` : ''].filter(Boolean).map(esc).join(' · ')}</div>` : '';
+  return `<div class="body${full ? ' full' : ''}">${info}${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}${pending ? '<p class="loading">Loading full article…</p>' : ''}</div>
   <div class="actions">${link ? `<a class="pill" href="${esc(link)}" target="_blank" rel="noopener" data-act="orig">${ICON.ext}Open article</a>` : ''}
   <button class="pill${starred ? ' on' : ''}" data-act="star">${ICON.star}${starred ? 'Starred' : 'Star'}</button>
   <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button></div>`;
@@ -341,7 +371,9 @@ function render({ keepScroll = false } = {}) {
   const list = $('#list');
   list.setAttribute('aria-busy', 'false');
   $('#title').textContent = viewTitle();
+  list.className = 'L-' + S.layout;
   renderNav();
+  if (S.view === 'today') return renderToday(list, keepScroll);
   const items = viewItems();
   if (!S.items.length && !S.sources.folders?.length) {
     list.innerHTML = '<div class="empty">No sources yet. Add one from <b>Sources</b>.</div>';
@@ -354,7 +386,7 @@ function render({ keepScroll = false } = {}) {
   }
   const shown = items.slice(0, S.limit);
   let html = '', lastDay = '';
-  const byDay = S.view !== 'recent';
+  const byDay = S.view !== 'recent' && S.layout !== 'cards';
   for (const it of shown) {
     if (byDay) { const d = dayLabel(it.published); if (d !== lastDay) { html += `<div class="day">${esc(d)}</div>`; lastDay = d; } }
     html += rowHtml(it);
@@ -362,6 +394,28 @@ function render({ keepScroll = false } = {}) {
   if (items.length > shown.length) html += '<div id="more" class="empty small">Loading more…</div>';
   else if (isUnreadView()) html += '<div class="end"><b>You’ve reached the end</b><span>Scroll past stories to mark them read.</span></div>';
   else html += '<div style="height:40vh"></div>';
+  const y = window.scrollY;
+  list.innerHTML = html;
+  fixBodyLinks(list);
+  if (keepScroll) window.scrollTo(0, y);
+  observe();
+}
+// Today: the last 24 hours, grouped by folder, a few stories each.
+function renderToday(list, keepScroll) {
+  const items = viewItems();
+  if (!items.length) {
+    list.innerHTML = '<div class="end"><b>Nothing new today</b><span>Stories from the last 24 hours show up here.</span></div>';
+    return;
+  }
+  let html = '';
+  for (const f of S.sources.folders || []) {
+    const its = items.filter((it) => S.meta.get(it.feed)?.folder === f.name);
+    if (!its.length) continue;
+    const unread = its.filter((it) => !isRead(it.id)).length;
+    html += `<div class="sect"><a href="#${esc('folder/' + f.name)}">${esc(f.name)}</a><span class="n">${unread || ''}</span><a class="more" href="#${esc('folder/' + f.name)}">See all</a></div>`;
+    html += its.slice(0, 6).map(rowHtml).join('');
+  }
+  html += '<div style="height:30vh"></div>';
   const y = window.scrollY;
   list.innerHTML = html;
   fixBodyLinks(list);
@@ -440,15 +494,44 @@ function move(dir, openIt) {
     rows[i].scrollIntoView({ block: 'nearest' });
   }
 }
-function markAll() {
-  const ids = viewItems().filter((it) => !isRead(it.id)).map((it) => it.id);
-  if (!ids.length) return;
+function markAll(olderThan = 0) {
+  const cutoff = Date.now() - olderThan;
+  const ids = viewItems().filter((it) => !isRead(it.id) && (!olderThan || it.published < cutoff)).map((it) => it.id);
+  if (!ids.length) return toast(olderThan ? 'Nothing that old here' : 'Nothing to mark');
   ids.forEach((id) => setRead(id, true));
   S.sessionRead.clear(); S.open = null;
   render();
   window.scrollTo(0, 0);
   toast(`Marked ${ids.length} read`, 'Undo', () => { ids.forEach((id) => setRead(id, false)); render(); });
 }
+
+/* ---------------- Menus ---------------- */
+const MENUS = {
+  markall: () => [
+    ['Mark all as read', () => markAll()],
+    ['Older than 1 day', () => markAll(DAY)],
+    ['Older than 1 week', () => markAll(7 * DAY)],
+  ],
+  layout: () => [['titles', 'Title only'], ['magazine', 'Magazine'], ['cards', 'Cards']].map(([k, label]) => [
+    label, () => { S.layout = k; store.set('reader.layout', k); S.limit = 120; render({ keepScroll: true }); }, S.layout === k,
+  ]),
+};
+function openMenu(name, btn) {
+  const m = $('#menu');
+  if (!m.hidden && m.dataset.name === name) return closeMenu();
+  const entries = MENUS[name]();
+  m.dataset.name = name;
+  m.innerHTML = entries.map(([label, , on], i) => `<button data-mi="${i}" role="menuitem"${on ? ' class="on"' : ''}>${esc(label)}${on ? '<span>✓</span>' : ''}</button>`).join('');
+  m.onclick = (e) => { const b = e.target.closest('[data-mi]'); if (!b) return; closeMenu(); entries[+b.dataset.mi][1](); };
+  m.hidden = false;
+  const r = btn.getBoundingClientRect();
+  m.style.top = `${r.bottom + 6}px`;
+  m.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  m.querySelector('button')?.focus();
+}
+function closeMenu() { $('#menu').hidden = true; }
+document.addEventListener('click', (e) => { if (!e.target.closest('#menu, [data-act="markall"], [data-act="layout"]')) closeMenu(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 
 let toastTimer;
 function toast(msg, label, fn) {
@@ -585,7 +668,7 @@ function importOpml(text) {
     sw = null;
   };
   list.addEventListener('touchstart', (e) => {
-    if (!isUnreadView() || e.touches.length !== 1) return;
+    if (!canSwipe() || e.touches.length !== 1) return;
     const row = e.target.closest('.row');
     if (!row || e.target.closest('a, .actions')) return;
     const t = e.touches[0];
@@ -708,7 +791,8 @@ document.addEventListener('click', (e) => {
     case 'orig': if (!isRead(id)) { S.sessionRead.add(id); setRead(id, true); renderNav(); } break;
     case 'menu': document.body.classList.add('drawer'); $('#scrim').hidden = false; break;
     case 'reload': reload(); break;
-    case 'markall': markAll(); break;
+    case 'markall': openMenu('markall', t); break;
+    case 'layout': openMenu('layout', t); break;
     case 'fetch': fetchNow(); break;
     case 'sources': openSources(); break;
     case 'settings':
@@ -807,7 +891,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
