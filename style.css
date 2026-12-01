@@ -245,7 +245,7 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
   transition: background .15s, color .15s;
 }
 .swipe-bg.go { background: var(--accent); color: #fff; }
-@media (prefers-color-scheme: dark) { .swipe-bg.go { color: #0d1526; } }
+@media (prefers-color-scheme: dark) { .swipe-bg.left.go { color: #0d1526; } }
 
 /* ---------- Layouts ---------- */
 /* Magazine: thumbnail on the left */
@@ -312,3 +312,5 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 #menu button.on { font-weight: 600; }
 #menu button span { color: var(--accent); }
 #list { overflow-anchor: none; }
+.swipe-bg.right { justify-content: flex-start; padding: 0 0 0 24px; }
+.swipe-bg.right.go { background: var(--star); color: #1a1400; }

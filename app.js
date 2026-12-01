@@ -91,7 +91,7 @@ const S = {
   meta: new Map(), openFolders: new Set(store.get('reader.openFolders', [])),
   newestSeen: 0, pending: null,
   layout: store.get('reader.layout', 'magazine'),
-  articles: new Map(), articleMiss: new Set(),
+  articles: new Map(), articleMiss: new Set(), articleIndex: null,
 };
 
 function buildMeta() {
@@ -118,6 +118,15 @@ async function hashFeedIds() {
 }
 
 const isRead = (id) => S.readSet.has(id);
+function persistPending() {
+  store.set('reader.pending', { ar: [...S.adds.read], rr: [...S.removes.read], as: [...S.adds.star], rs: [...S.removes.star] });
+}
+function restorePending() {
+  const p = store.get('reader.pending', null);
+  if (!p) return;
+  (p.ar || []).forEach((x) => S.adds.read.add(x)); (p.rr || []).forEach((x) => S.removes.read.add(x));
+  (p.as || []).forEach((x) => S.adds.star.add(x)); (p.rs || []).forEach((x) => S.removes.star.add(x));
+}
 function setRead(id, on) {
   if (on === isRead(id)) return;
   if (on) { S.readSet.add(id); S.read.push(id); S.adds.read.add(id); S.removes.read.delete(id); }
@@ -132,7 +141,7 @@ function setStar(id, on) {
 }
 
 let saveTimer = null, saving = null;
-function queueSave(ms = 2500) { clearTimeout(saveTimer); saveTimer = setTimeout(saveState, ms); }
+function queueSave(ms = 2500) { persistPending(); clearTimeout(saveTimer); saveTimer = setTimeout(saveState, ms); }
 async function saveState() {
   clearTimeout(saveTimer);
   if (saving) { await saving; }
@@ -149,6 +158,7 @@ async function saveState() {
         S.stateSha = await put('data/state.json', { read, starred }, sha, 'Update read state');
         adds.read.forEach((x) => S.adds.read.delete(x)); removes.read.forEach((x) => S.removes.read.delete(x));
         adds.star.forEach((x) => S.adds.star.delete(x)); removes.star.forEach((x) => S.removes.star.delete(x));
+        persistPending();
         return;
       } catch (e) {
         if (e.status === 409 || e.status === 422) continue;
@@ -336,7 +346,7 @@ function rowHtml(it) {
   return h + '</article>';
 }
 const PAYWALL = /(^|\.)(nytimes\.com|theathletic\.com|wsj\.com|news\.google\.com|bloomberg\.com|ft\.com|washingtonpost\.com|economist\.com)$/i;
-const canHaveArticle = (it) => /^https?:/.test(it.link || '') && !PAYWALL.test(host(it.link));
+const canHaveArticle = (it) => /^https?:/.test(it.link || '') && !PAYWALL.test(host(it.link)) && (!S.articleIndex || S.articleIndex.has(it.id));
 async function loadArticle(id) {
   if (S.articles.has(id) || S.articleMiss.has(id)) return;
   S.articleMiss.add(id); // also marks "in flight"
@@ -679,37 +689,41 @@ function importOpml(text) {
   return added;
 }
 
-/* ---------------- Swipe left to mark read ---------------- */
+/* ---------------- Swipes: left = mark read, right = star ---------------- */
 {
   const list = $('#list');
   let sw = null, suppressClick = false;
-  const reset = () => {
-    if (!sw) return;
-    sw.row.style.transition = 'transform .2s ease';
-    sw.row.style.transform = '';
-    const bg = sw.bg;
-    setTimeout(() => bg?.remove(), 220);
-    sw = null;
+  const threshold = (row) => Math.min(110, row.offsetWidth * 0.3);
+  const cleanup = (s, animate = true) => {
+    s.row.style.transition = animate ? 'transform .2s ease' : 'none';
+    s.row.style.transform = '';
+    s.row.classList.remove('swiping');
+    const bg = s.bg;
+    setTimeout(() => bg?.remove(), animate ? 220 : 0);
   };
   list.addEventListener('touchstart', (e) => {
-    if (!canSwipe() || e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || S.view === 'recent') return;
     const row = e.target.closest('.row');
     if (!row || e.target.closest('a, .actions')) return;
     const t = e.touches[0];
-    sw = { row, x0: t.clientX, y0: t.clientY, dx: 0, mode: null, bg: null };
+    sw = { row, x0: t.clientX, y0: t.clientY, dx: 0, dir: 0, bg: null };
   }, { passive: true });
   list.addEventListener('touchmove', (e) => {
     if (!sw) return;
     const t = e.touches[0];
     const dx = t.clientX - sw.x0, dy = t.clientY - sw.y0;
-    if (!sw.mode) {
-      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3 && dx < 0) {
-        sw.mode = 'swipe';
+    if (!sw.dir) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        const dir = dx < 0 ? -1 : 1;
+        if (dir < 0 && !canSwipe()) { sw = null; return; }
+        sw.dir = dir;
+        const starred = S.starred.has(sw.row.dataset.id);
         const bg = document.createElement('div');
-        bg.className = 'swipe-bg';
-        bg.innerHTML = '<span>Read</span>';
+        bg.className = 'swipe-bg ' + (dir < 0 ? 'left' : 'right');
+        bg.innerHTML = dir < 0 ? '<span>Read</span>' : `<span>${starred ? 'Unstar' : 'Star'}</span>`;
         bg.style.top = sw.row.offsetTop + 'px';
         bg.style.height = sw.row.offsetHeight + 'px';
+        if (S.layout === 'cards') { bg.style.left = sw.row.offsetLeft + 'px'; bg.style.width = sw.row.offsetWidth + 'px'; bg.style.right = 'auto'; bg.style.borderRadius = '12px'; }
         list.appendChild(bg);
         sw.bg = bg;
         sw.row.classList.add('swiping');
@@ -718,20 +732,28 @@ function importOpml(text) {
       else return;
     }
     e.preventDefault();
-    sw.dx = Math.min(0, dx);
+    sw.dx = sw.dir < 0 ? Math.min(0, dx) : Math.max(0, dx);
     sw.row.style.transform = `translateX(${sw.dx}px)`;
-    sw.bg.classList.toggle('go', -sw.dx > threshold(sw.row));
+    sw.bg.classList.toggle('go', Math.abs(sw.dx) > threshold(sw.row));
   }, { passive: false });
-  const threshold = (row) => Math.min(110, row.offsetWidth * 0.3);
   list.addEventListener('touchend', () => {
     if (!sw) return;
-    if (sw.mode !== 'swipe') { sw = null; return; }
+    const s = sw; sw = null;
+    if (!s.dir) return;
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 350);
-    if (-sw.dx < threshold(sw.row)) return reset();
-    const { row, bg } = sw;
-    sw = null;
-    const id = row.dataset.id;
+    const id = s.row.dataset.id;
+    if (Math.abs(s.dx) < threshold(s.row)) return cleanup(s);
+    if (s.dir > 0) {
+      // Star / unstar, then spring back.
+      const on = !S.starred.has(id);
+      setStar(id, on);
+      cleanup(s);
+      setTimeout(() => rerenderRow(id), 220);
+      if (S.view === 'starred' && !on) setTimeout(() => render({ keepScroll: true }), 240);
+      return toast(on ? 'Starred' : 'Removed from Starred', 'Undo', () => { setStar(id, !on); rerenderRow(id); if (S.view === 'starred') render({ keepScroll: true }); });
+    }
+    const { row, bg } = s;
     row.style.transition = 'transform .18s ease';
     row.style.transform = 'translateX(-105%)';
     setTimeout(() => {
@@ -754,9 +776,60 @@ function importOpml(text) {
     renderNav();
     toast('Marked read', 'Undo', () => { setRead(id, false); render({ keepScroll: true }); });
   });
-  list.addEventListener('touchcancel', reset);
+  list.addEventListener('touchcancel', () => { if (sw?.dir) cleanup(sw); sw = null; });
   list.addEventListener('click', (e) => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 }
+
+/* ---------------- Fetch when the app opens ---------------- */
+// GitHub only fetches on its own once a night, so start a fetch whenever the
+// app is opened (at most every 10 minutes) and pick up the results.
+let autoFetchWarned = false;
+async function autoFetch() {
+  const last = store.get('reader.lastDispatch', 0);
+  if (Date.now() - last < 10 * 60e3 || !navigator.onLine) return;
+  store.set('reader.lastDispatch', Date.now());
+  const btn = document.querySelector('[data-act="reload"]');
+  try {
+    await gh('/actions/workflows/fetch.yml/dispatches', { method: 'POST', body: { ref: 'main' } });
+  } catch (e) {
+    if (e.status === 403 && !autoFetchWarned) { autoFetchWarned = true; toast('To fetch on open, your key needs Actions: Read and write'); }
+    return;
+  }
+  btn.classList.add('spin');
+  // A run takes about half a minute; check twice for what it brought in.
+  for (const wait of [45000, 45000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    try { await loadAll({ quiet: true }); loadArticleIndex(); } catch {}
+  }
+  btn.classList.remove('spin');
+}
+
+/* ---------------- Offline reading ---------------- */
+// The service worker keeps the last copy of everything the app loads.
+// Here we also pull full articles for unread stories so they're on hand offline.
+async function loadArticleIndex() {
+  try {
+    const ids = JSON.parse(await gh('/contents/_index.json?ref=articles', { raw: true }));
+    S.articleIndex = new Set(ids);
+    if (S.open && !S.articles.has(S.open)) rerenderRow(S.open);
+    prefetchArticles();
+  } catch {}
+}
+let prefetching = false;
+async function prefetchArticles() {
+  if (prefetching || !S.articleIndex || !navigator.onLine) return;
+  prefetching = true;
+  const todo = S.items.filter((it) => !isRead(it.id) && S.articleIndex.has(it.id) && !S.articles.has(it.id)).slice(0, 120);
+  let i = 0;
+  await Promise.all([0, 1, 2].map(async () => {
+    while (i < todo.length) {
+      const it = todo[i++];
+      try { S.articles.set(it.id, JSON.parse(await gh(`/contents/${encodeURIComponent(it.id)}.json?ref=articles`, { raw: true }))); } catch {}
+    }
+  }));
+  prefetching = false;
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ---------------- Setup ---------------- */
 function showSetup(msg) {
@@ -907,15 +980,16 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saveState();
-  else if (cfg) loadAll({ quiet: true }).catch(() => {});
+  else if (cfg) { loadAll({ quiet: true }).catch(() => {}); autoFetch(); }
 });
 window.addEventListener('pagehide', () => saveState());
+window.addEventListener('online', () => { saveState(); autoFetch(); });
 setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet: true }).catch(() => {}); }, 5 * 60e3);
 
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -941,7 +1015,11 @@ try { history.scrollRestoration = 'manual'; } catch {}
   $('#app').hidden = false;
   $('#list').innerHTML = Array.from({ length: 8 }, () => '<div class="skel"><i style="width:30%"></i><i style="width:80%"></i><i style="width:60%"></i></div>').join('');
   S.view = parseView(location.hash);
-  try { await loadAll(); render(); }
+  restorePending();
+  try {
+    await loadAll(); render(); loadArticleIndex(); autoFetch();
+    if (S.adds.read.size || S.removes.read.size || S.adds.star.size || S.removes.star.size) queueSave(1000);
+  }
   catch (e) { handleErr(e); $('#list').innerHTML = '<div class="empty">Couldn’t load your feed. Try refresh.</div>'; }
 })();
 }
