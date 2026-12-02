@@ -118,8 +118,27 @@ async function hashFeedIds() {
 }
 
 const isRead = (id) => S.readSet.has(id);
+// GitHub can hand back a copy of state.json from a few seconds before our last
+// save (or a load can race a save in flight). So remember every read/star change
+// made here for a while and lay it over whatever copy comes back.
+const RECENT_MS = 30 * 60e3;
+const recent = new Map((store.get('reader.recent', []) || []).map(([k, on, t]) => [k, { on, t }]));
+function noteRecent(key, on) { recent.set(key, { on, t: Date.now() }); }
+function overlayRecent() {
+  const cut = Date.now() - RECENT_MS;
+  for (const [k, { on, t }] of recent) {
+    if (t < cut) { recent.delete(k); continue; }
+    const id = k.slice(2);
+    if (k[0] === 'r') {
+      if (on && !S.readSet.has(id)) { S.readSet.add(id); S.read.push(id); }
+      else if (!on && S.readSet.has(id)) { S.readSet.delete(id); S.read = S.read.filter((x) => x !== id); }
+    } else if (on) S.starred.add(id); else S.starred.delete(id);
+  }
+}
 function persistPending() {
   store.set('reader.pending', { ar: [...S.adds.read], rr: [...S.removes.read], as: [...S.adds.star], rs: [...S.removes.star] });
+  const cut = Date.now() - RECENT_MS;
+  store.set('reader.recent', [...recent].filter(([, v]) => v.t >= cut).map(([k, v]) => [k, v.on, v.t]));
 }
 function restorePending() {
   const p = store.get('reader.pending', null);
@@ -129,12 +148,14 @@ function restorePending() {
 }
 function setRead(id, on) {
   if (on === isRead(id)) return;
+  noteRecent('r:' + id, on);
   if (on) { S.readSet.add(id); S.read.push(id); S.adds.read.add(id); S.removes.read.delete(id); }
   else { S.readSet.delete(id); S.read = S.read.filter((x) => x !== id); S.removes.read.add(id); S.adds.read.delete(id); }
   queueSave();
 }
 function setStar(id, on) {
   if (on === S.starred.has(id)) return;
+  noteRecent('s:' + id, on);
   if (on) { S.starred.add(id); S.adds.star.add(id); S.removes.star.delete(id); }
   else { S.starred.delete(id); S.removes.star.add(id); S.adds.star.delete(id); }
   queueSave(400);
@@ -161,7 +182,7 @@ async function saveState() {
         persistPending();
         return;
       } catch (e) {
-        if (e.status === 409 || e.status === 422) continue;
+        if (e.status === 409 || e.status === 422) { if (attempt === 2) queueSave(5000); continue; }
         console.warn('save failed', e);
         queueSave(15000);
         return;
@@ -189,6 +210,7 @@ async function loadAll({ quiet = false } = {}) {
   S.read = [...new Set(read)];
   S.readSet = new Set(S.read);
   S.starred = new Set([...(st.data.starred || []), ...S.adds.star].filter((id) => !S.removes.star.has(id)));
+  overlayRecent();
 
   const items = itemsDoc.items || [];
   const newest = items.reduce((m, it) => Math.max(m, it.firstSeen || 0), 0);
@@ -998,7 +1020,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
