@@ -619,15 +619,7 @@ async function reload() {
     toast(fresh ? `${fresh} new ${fresh === 1 ? 'story' : 'stories'}` : 'You’re up to date');
   } catch (e) { handleErr(e); }
   finally { btn.classList.remove('spin'); reloading = false; }
-}
-async function fetchNow() {
-  try {
-    await gh('/actions/workflows/fetch.yml/dispatches', { method: 'POST', body: { ref: 'main' } });
-    toast('Fetching… new stories appear in about a minute');
-    setTimeout(() => loadAll({ quiet: true }).catch(() => {}), 75000);
-  } catch (e) {
-    toast(e.status === 403 ? 'Your key needs Actions: Read and write' : 'Couldn’t start a fetch');
-  }
+  autoFetch(); // new stories from it show up in the bar about a minute later
 }
 function handleErr(e) {
   console.error(e);
@@ -812,12 +804,24 @@ function importOpml(text) {
 }
 
 /* ---------------- Fetch when the app opens ---------------- */
-// GitHub only fetches on its own once a night, so start a fetch whenever the
-// app is opened (at most every 10 minutes) and pick up the results.
+// GitHub fetches hourly from 6 AM to 11 PM Pacific on its own.
 let autoFetchWarned = false;
+// Fetch on open or refresh, unless a fetch (scheduled, or from any device)
+// started within the last hour.
+const FETCH_GAP = 60 * 60e3;
+async function lastFetchAt() {
+  let t = store.get('reader.lastDispatch', 0);
+  try {
+    const r = await gh('/actions/workflows/fetch.yml/runs?per_page=1');
+    const run = r.workflow_runs?.[0];
+    if (run) t = Math.max(t, Date.parse(run.created_at) || 0);
+  } catch {}
+  return t;
+}
 async function autoFetch() {
-  const last = store.get('reader.lastDispatch', 0);
-  if (Date.now() - last < 10 * 60e3 || !navigator.onLine) return;
+  if (!navigator.onLine) return;
+  if (Date.now() - store.get('reader.lastDispatch', 0) < FETCH_GAP) return;
+  if (Date.now() - (await lastFetchAt()) < FETCH_GAP) return;
   store.set('reader.lastDispatch', Date.now());
   const btn = document.querySelector('[data-act="reload"]');
   try {
@@ -921,7 +925,6 @@ document.addEventListener('click', (e) => {
     case 'reload': reload(); break;
     case 'markall': openMenu('markall', t); break;
     case 'layout': openMenu('layout', t); break;
-    case 'fetch': fetchNow(); break;
     case 'sources': openSources(); break;
     case 'settings':
       $('#set-repo').textContent = cfg.repo;
@@ -1020,7 +1023,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
