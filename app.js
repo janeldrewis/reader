@@ -399,10 +399,10 @@ function bodyHtml(it, img) {
   const link = safeUrl(it.link);
   const starred = S.starred.has(it.id);
   const info = full ? `<div class="byline">${[full.byline, full.words ? `${Math.max(1, Math.round(full.words / 230))} min read` : ''].filter(Boolean).map(esc).join(' · ')}</div>` : '';
-  return `<div class="body${full ? ' full' : ''}">${info}${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}${pending ? '<p class="loading">Loading full article…</p>' : ''}</div>
-  <div class="actions">${link ? `<a class="pill" href="${esc(link)}" target="_blank" rel="noopener" data-act="orig">${ICON.ext}Open article</a>` : ''}
+  return `<div class="actions">${link ? `<a class="pill" href="${esc(link)}" target="_blank" rel="noopener" data-act="orig">${ICON.ext}Open article</a>` : ''}
   <button class="pill${starred ? ' on' : ''}" data-act="star">${ICON.star}${starred ? 'Starred' : 'Star'}</button>
-  <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button></div>`;
+  <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button></div>
+  <div class="body${full ? ' full' : ''}">${info}${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}${pending ? '<p class="loading">Loading full article…</p>' : ''}</div>`;
 }
 function fixBodyLinks(el) {
   el.querySelectorAll('.body a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
@@ -1021,7 +1021,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '15';
+const APP_VERSION = '16';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });

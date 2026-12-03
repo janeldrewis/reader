@@ -134,7 +134,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .body p { margin: 0 0 .8em; }
 .body blockquote { margin: 0 0 .8em; padding-left: 14px; border-left: 2px solid var(--line); color: var(--muted); }
 .body pre { overflow-x: auto; font-size: 13px; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 18px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 24px 8px; }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px;
   border: 1px solid var(--line); border-radius: 999px; font-size: 13.5px; color: var(--ink); text-decoration: none;
@@ -226,7 +226,7 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
   .hit { padding: 13px 16px; gap: 12px; }
   .day { padding-left: 16px; }
   .body { padding: 4px 16px 16px; }
-  .actions { padding: 0 16px 16px; }
+  .actions { padding: 2px 16px 8px; }
   .thumb { width: 64px; height: 64px; }
   .add { grid-template-columns: minmax(0, 1fr) 120px; padding: 6px 16px 14px; }
   .add input { grid-column: 1 / -1; }
