@@ -435,7 +435,7 @@ function render({ keepScroll = false } = {}) {
     html += rowHtml(it);
   }
   if (items.length > shown.length) html += '<div id="more" class="empty small">Loading more…</div>';
-  else if (isUnreadView()) html += '<div class="end"><b>You’ve reached the end</b><span>Scroll past stories to mark them read.</span></div>';
+  else if (isUnreadView()) html += END_HTML;
   else html += '<div style="height:40vh"></div>';
   const y = window.scrollY;
   list.innerHTML = html;
@@ -443,13 +443,17 @@ function render({ keepScroll = false } = {}) {
   if (keepScroll) window.scrollTo(0, y);
   observe();
 }
+// End of an unread list: a full screen of room so the last story can be
+// scrolled off the top (and marked read), plus a button that clears out read
+// stories and refreshes.
+const END_HTML = '<div class="end"><b>You’ve reached the end</b><button class="btn primary endbtn" data-act="reload">Clear read &amp; refresh</button></div>';
 // All items: grouped by folder, the newest few stories from each.
 const PER_SECTION = 10;
 const isSectioned = () => S.view === 'all';
 function renderSections(list, keepScroll) {
   const items = viewItems();
   if (!items.length) {
-    list.innerHTML = '<div class="end"><b>All caught up</b><span>New stories arrive every hour.</span></div>';
+    list.innerHTML = '<div class="end"><b>All caught up</b><span>New stories arrive every hour.</span><button class="btn primary endbtn" data-act="reload">Refresh</button></div>';
     return;
   }
   let html = '';
@@ -460,7 +464,7 @@ function renderSections(list, keepScroll) {
     html += `<div class="sect"><a href="#${esc('folder/' + f.name)}">${esc(f.name)}</a><span class="n" data-folder="${esc(f.name)}">${unread || ''}</span><a class="more" href="#${esc('folder/' + f.name)}">See all</a></div>`;
     html += its.slice(0, PER_SECTION).map(rowHtml).join('');
   }
-  html += '<div class="end"><b>You’ve reached the end</b><span>Scroll past stories to mark them read.</span></div>';
+  html += END_HTML;
   const y = window.scrollY;
   list.innerHTML = html;
   fixBodyLinks(list);
@@ -1021,7 +1025,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });

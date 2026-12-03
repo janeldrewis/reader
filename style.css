@@ -144,7 +144,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .pill.on { color: var(--star); border-color: color-mix(in srgb, var(--star) 40%, var(--line)); }
 .pill.on svg { fill: currentColor; }
 
-.end { min-height: 75vh; display: flex; flex-direction: column; align-items: center; padding-top: 56px; color: var(--muted); font-size: 14px; gap: 4px; }
+.end { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding-top: 56px; color: var(--muted); font-size: 14px; gap: 4px; }
 .end b { color: var(--ink); font-size: 16px; font-weight: 600; }
 .empty { padding: 80px 24px; text-align: center; color: var(--muted); }
 .skel { padding: 16px 24px; border-bottom: 1px solid var(--line); }
@@ -314,3 +314,5 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 #list { overflow-anchor: none; }
 .swipe-bg.right { justify-content: flex-start; padding: 0 0 0 24px; }
 .swipe-bg.right.go { background: var(--star); color: #1a1400; }
+
+.endbtn { margin-top: 16px; height: 44px; padding: 0 20px; }
