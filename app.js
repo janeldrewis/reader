@@ -420,14 +420,14 @@ function render({ keepScroll = false } = {}) {
   $('#title').textContent = viewTitle();
   list.className = 'L-' + S.layout;
   renderNav();
-  if (S.view === 'today') return renderToday(list, keepScroll);
+  if (isSectioned()) return renderSections(list, keepScroll);
   const items = viewItems();
   if (!S.items.length && !S.sources.folders?.length) {
     list.innerHTML = '<div class="empty">No sources yet. Add one from <b>Sources</b>.</div>';
     return;
   }
   if (!items.length) {
-    const msg = S.view === 'starred' ? 'Nothing starred yet.' : S.view === 'recent' ? 'Nothing read yet.' : '<b>All caught up</b><span>New stories arrive every 30 minutes.</span>';
+    const msg = S.view === 'starred' ? 'Nothing starred yet.' : S.view === 'recent' ? 'Nothing read yet.' : '<b>All caught up</b><span>New stories arrive every hour.</span>';
     list.innerHTML = `<div class="end">${msg}</div>`;
     return;
   }
@@ -447,11 +447,14 @@ function render({ keepScroll = false } = {}) {
   if (keepScroll) window.scrollTo(0, y);
   observe();
 }
-// Today: the last 24 hours, grouped by folder, a few stories each.
-function renderToday(list, keepScroll) {
+// Today (the last 24 hours) and All items: grouped by folder, a few stories each.
+const isSectioned = () => S.view === 'today' || S.view === 'all';
+function renderSections(list, keepScroll) {
   const items = viewItems();
   if (!items.length) {
-    list.innerHTML = '<div class="end"><b>Nothing new today</b><span>Stories from the last 24 hours show up here.</span></div>';
+    list.innerHTML = S.view === 'today'
+      ? '<div class="end"><b>Nothing new today</b><span>Stories from the last 24 hours show up here.</span></div>'
+      : '<div class="end"><b>All caught up</b><span>New stories arrive every hour.</span></div>';
     return;
   }
   let html = '';
@@ -469,7 +472,7 @@ function renderToday(list, keepScroll) {
   if (keepScroll) window.scrollTo(0, y);
   observe();
 }
-// Keep each Today section's unread number in step as stories get read.
+// Keep each section's unread number in step as stories get read.
 function updateTodayCounts() {
   const items = viewItems();
   document.querySelectorAll('#list .sect .n[data-folder]').forEach((n) => {
@@ -510,7 +513,7 @@ function observe() {
         }
       }
       renderNav();
-      if (S.view === 'today') updateTodayCounts();
+      if (isSectioned()) updateTodayCounts();
     }, { rootMargin: `-${Math.round(barHeight())}px 0px 0px 0px`, threshold: 0 });
     document.querySelectorAll('.row:not(.read)').forEach((r) => io.observe(r));
   }
@@ -1023,7 +1026,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
