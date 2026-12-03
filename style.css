@@ -285,7 +285,7 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 .L-cards .row.sel { box-shadow: 0 0 0 2px var(--accent); }
 @media (max-width: 600px) { #list.L-cards { padding: 0 12px; gap: 12px; } }
 
-/* Today sections */
+/* Folder sections (All items) */
 .sect { display: flex; align-items: baseline; gap: 8px; padding: 26px 24px 8px; border-bottom: 1px solid var(--line); }
 .sect a { color: var(--ink); text-decoration: none; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 .sect .n { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }

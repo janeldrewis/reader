@@ -255,13 +255,12 @@ function parseView(hash) {
   const h = decodeURIComponent((hash || '').replace(/^#/, ''));
   if (h === 'starred' || h === 'recent' || h === 'all') return h;
   if (h.startsWith('folder/') || h.startsWith('feed/')) return h;
-  return 'today';
+  return 'all';
 }
 // Unread lists where scrolling past a story marks it read.
 const isUnreadView = () => S.view !== 'starred' && S.view !== 'recent';
 const canSwipe = () => S.view !== 'starred' && S.view !== 'recent';
 const DAY = 864e5;
-const isFresh = (it) => it.published >= Date.now() - DAY;
 
 function inView(it) {
   const v = S.view;
@@ -276,31 +275,28 @@ function viewItems() {
     for (let i = S.read.length - 1; i >= 0 && out.length < 150; i--) { const it = S.byId.get(S.read[i]); if (it) out.push(it); }
     return out;
   }
-  if (S.view === 'today') return S.items.filter((it) => S.meta.has(it.feed) && isFresh(it) && (!isRead(it.id) || S.sessionRead.has(it.id)));
   return S.items.filter((it) => inView(it) && (!isRead(it.id) || S.sessionRead.has(it.id)));
 }
 function viewTitle() {
   const v = S.view;
   if (v === 'starred') return 'Starred';
   if (v === 'recent') return 'Recently read';
-  if (v === 'today') return 'Today';
   if (v.startsWith('feed/')) return S.meta.get(v.slice(5))?.title || 'Feed';
   if (v.startsWith('folder/')) return v.slice(7);
   return 'All items';
 }
 function unreadCounts() {
   const feed = new Map(), folder = new Map();
-  let all = 0, today = 0;
+  let all = 0;
   for (const it of S.items) {
     if (isRead(it.id)) continue;
     const m = S.meta.get(it.feed);
     if (!m) continue;
     all++;
-    if (isFresh(it)) today++;
     feed.set(it.feed, (feed.get(it.feed) || 0) + 1);
     folder.set(m.folder, (folder.get(m.folder) || 0) + 1);
   }
-  return { all, today, feed, folder };
+  return { all, feed, folder };
 }
 
 /* ---------------- Rendering ---------------- */
@@ -326,7 +322,7 @@ function renderNav() {
   const n = (x) => (x ? `<span class="n">${x > 999 ? '999+' : x}</span>` : '');
   const item = (hash, label, count, extra = '') =>
     `<a class="nav-item${S.view === hash ? ' on' : ''}${count === 0 ? ' zero' : ''}" href="#${esc(hash)}">${extra}<span class="t">${esc(label)}</span>${n(count)}</a>`;
-  let html = item('today', 'Today', c.today) + item('all', 'All items', c.all) + item('starred', 'Starred', null) + item('recent', 'Recently read', null);
+  let html = item('all', 'All items', c.all) + item('starred', 'Starred', null) + item('recent', 'Recently read', null);
   html += '<div class="nav-label">Folders</div>';
   for (const f of S.sources.folders || []) {
     const open = S.openFolders.has(f.name);
@@ -447,14 +443,13 @@ function render({ keepScroll = false } = {}) {
   if (keepScroll) window.scrollTo(0, y);
   observe();
 }
-// Today (the last 24 hours) and All items: grouped by folder, a few stories each.
-const isSectioned = () => S.view === 'today' || S.view === 'all';
+// All items: grouped by folder, the newest few stories from each.
+const PER_SECTION = 10;
+const isSectioned = () => S.view === 'all';
 function renderSections(list, keepScroll) {
   const items = viewItems();
   if (!items.length) {
-    list.innerHTML = S.view === 'today'
-      ? '<div class="end"><b>Nothing new today</b><span>Stories from the last 24 hours show up here.</span></div>'
-      : '<div class="end"><b>All caught up</b><span>New stories arrive every hour.</span></div>';
+    list.innerHTML = '<div class="end"><b>All caught up</b><span>New stories arrive every hour.</span></div>';
     return;
   }
   let html = '';
@@ -463,7 +458,7 @@ function renderSections(list, keepScroll) {
     if (!its.length) continue;
     const unread = its.filter((it) => !isRead(it.id)).length;
     html += `<div class="sect"><a href="#${esc('folder/' + f.name)}">${esc(f.name)}</a><span class="n" data-folder="${esc(f.name)}">${unread || ''}</span><a class="more" href="#${esc('folder/' + f.name)}">See all</a></div>`;
-    html += its.slice(0, 6).map(rowHtml).join('');
+    html += its.slice(0, PER_SECTION).map(rowHtml).join('');
   }
   html += '<div class="end"><b>You’ve reached the end</b><span>Scroll past stories to mark them read.</span></div>';
   const y = window.scrollY;
@@ -473,7 +468,7 @@ function renderSections(list, keepScroll) {
   observe();
 }
 // Keep each section's unread number in step as stories get read.
-function updateTodayCounts() {
+function updateSectionCounts() {
   const items = viewItems();
   document.querySelectorAll('#list .sect .n[data-folder]').forEach((n) => {
     const k = items.filter((it) => S.meta.get(it.feed)?.folder === n.dataset.folder && !isRead(it.id)).length;
@@ -513,7 +508,7 @@ function observe() {
         }
       }
       renderNav();
-      if (isSectioned()) updateTodayCounts();
+      if (isSectioned()) updateSectionCounts();
     }, { rootMargin: `-${Math.round(barHeight())}px 0px 0px 0px`, threshold: 0 });
     document.querySelectorAll('.row:not(.read)').forEach((r) => io.observe(r));
   }
@@ -1026,7 +1021,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
