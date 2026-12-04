@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <div id="app" hidden>
@@ -108,10 +108,12 @@
   <div class="sheet-foot"><span class="grow"></span><button class="btn danger" id="signout" type="button">Disconnect this device</button></div>
 </dialog>
 
+<button id="stickyhead" data-act="closestory" aria-label="Close story" hidden><span class="hs"></span><span class="ht"></span><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+<button id="fclose" data-act="closestory" aria-label="Close story" hidden><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>Close</button>
 <div id="menu" role="menu" hidden></div>
 <div id="toast" role="status" hidden></div>
 
-<script src="purify.min.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="purify.min.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

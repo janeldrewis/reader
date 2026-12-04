@@ -538,7 +538,48 @@ function toggleOpen(id, { scroll = false } = {}) {
   document.querySelectorAll('.row.sel').forEach((r) => { if (r.dataset.id !== id) r.classList.remove('sel'); });
   if (scroll) document.querySelector(`.row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   renderNav();
+  updateCloseUi();
 }
+/* ---------------- Closing a long article from anywhere ---------------- */
+// While you're scrolled into an open story, a floating Close button and a
+// sticky headline appear. Either one closes the story and brings the next
+// story to the top so you can keep scrolling.
+function closeOpenStory() {
+  const id = S.open;
+  if (!id) return;
+  S.open = null;
+  rerenderRow(id);
+  const row = document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);
+  updateCloseUi();
+  if (!row) return;
+  const next = row.nextElementSibling;
+  const target = next && !next.classList.contains('end') ? next : row;
+  window.scrollBy(0, target.getBoundingClientRect().top - barHeight());
+}
+let closeUiFrame = 0;
+function updateCloseUi() {
+  closeUiFrame = 0;
+  const fab = $('#fclose'), head = $('#stickyhead');
+  const row = S.open && document.querySelector(`.row[data-id="${CSS.escape(S.open)}"]`);
+  let show = false;
+  if (row) {
+    const top = barHeight();
+    const hit = row.querySelector('.hit').getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    show = hit.bottom < top && r.bottom > top + 120; // headline gone, still inside the story
+  }
+  fab.hidden = !show;
+  head.hidden = !show;
+  if (show && head.dataset.id !== S.open) {
+    const it = S.byId.get(S.open);
+    const m = S.meta.get(it?.feed);
+    head.dataset.id = S.open;
+    head.querySelector('.hs').textContent = m?.title || '';
+    head.querySelector('.ht').textContent = it?.title || '';
+  }
+}
+window.addEventListener('scroll', () => { if (!closeUiFrame) closeUiFrame = requestAnimationFrame(updateCloseUi); }, { passive: true });
+
 function move(dir, openIt) {
   const rows = [...document.querySelectorAll('.row')];
   if (!rows.length) return;
@@ -925,6 +966,7 @@ document.addEventListener('click', (e) => {
     case 'orig': if (!isRead(id)) { S.sessionRead.add(id); setRead(id, true); renderNav(); } break;
     case 'menu': document.body.classList.add('drawer'); $('#scrim').hidden = false; break;
     case 'reload': reload(); break;
+    case 'closestory': closeOpenStory(); break;
     case 'markall': openMenu('markall', t); break;
     case 'layout': openMenu('layout', t); break;
     case 'sources': openSources(); break;
@@ -1025,7 +1067,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '17';
+const APP_VERSION = '18';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
