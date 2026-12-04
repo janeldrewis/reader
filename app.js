@@ -547,9 +547,13 @@ function toggleOpen(id, { scroll = false } = {}) {
 function closeOpenStory() {
   const id = S.open;
   if (!id) return;
+  const sel = `.row[data-id="${CSS.escape(id)}"]`;
+  const headlineVisible = (document.querySelector(sel)?.getBoundingClientRect().top ?? -1) >= barHeight() - 1;
+  // Headline still on screen: just collapse in place, like tapping the headline.
+  if (headlineVisible) return toggleOpen(id);
   S.open = null;
   rerenderRow(id);
-  const row = document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);
+  const row = document.querySelector(sel);
   updateCloseUi();
   if (!row) return;
   const next = row.nextElementSibling;
@@ -561,15 +565,16 @@ function updateCloseUi() {
   closeUiFrame = 0;
   const fab = $('#fclose'), head = $('#stickyhead');
   const row = S.open && document.querySelector(`.row[data-id="${CSS.escape(S.open)}"]`);
-  let show = false;
+  let show = false, inStory = false;
   if (row) {
     const top = barHeight();
     const hit = row.querySelector('.hit').getBoundingClientRect();
     const r = row.getBoundingClientRect();
-    show = hit.bottom < top && r.bottom > top + 120; // headline gone, still inside the story
+    inStory = r.bottom > top + 120 && r.top < innerHeight - 80; // the open story is on screen
+    show = inStory && hit.bottom < top; // ...and its headline has scrolled away
   }
-  fab.hidden = !show;
-  head.hidden = !show;
+  fab.hidden = !inStory; // Close button: whenever an open story is on screen
+  head.hidden = !show;   // sticky headline: once the real headline is gone
   if (show && head.dataset.id !== S.open) {
     const it = S.byId.get(S.open);
     const m = S.meta.get(it?.feed);
@@ -1067,7 +1072,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '18';
+const APP_VERSION = '19';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
