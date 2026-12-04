@@ -56,10 +56,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: flex; flex-direction: column;
   padding-top: env(safe-area-inset-top);
 }
-.side-top { height: var(--bar-h); display: flex; align-items: center; padding: 0 20px; }
+.side-top { flex: none; height: var(--bar-h); display: flex; align-items: center; padding: 0 20px; }
 .brand { font-weight: 650; letter-spacing: -0.01em; font-size: 17px; }
 #nav { flex: 1; padding: 4px 10px 16px; }
-.side-foot { display: flex; flex-wrap: wrap; gap: 0; padding: 8px 10px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.side-foot { flex: none; display: flex; flex-wrap: wrap; gap: 0; padding: 8px 10px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .link { color: var(--muted); font-size: 14px; min-height: 44px; padding: 0 8px; border-radius: 8px; white-space: nowrap; }
 .link:hover { background: var(--hover); }
 .link:hover { color: var(--ink); }
@@ -271,7 +271,7 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 }
 
 /* Cards: a grid of image-first tiles */
-#list.L-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; padding: 0 20px env(safe-area-inset-bottom); max-width: 1180px; }
+#list.L-cards { padding-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; padding: 0 20px env(safe-area-inset-bottom); max-width: 1180px; }
 .L-cards > :not(.row) { grid-column: 1 / -1; }
 .L-cards .row { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; align-self: start; }
 .L-cards .row.open { grid-column: 1 / -1; }
@@ -338,3 +338,47 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px sol
 #stickyhead svg { grid-area: i; color: var(--muted); }
 @media (min-width: 900px) { #stickyhead { left: 264px; } }
 @media (max-width: 600px) { #stickyhead { padding-left: 16px; } }
+
+/* ---------- Desktop: bigger, roomier (phone layout unchanged) ---------- */
+@media (min-width: 1100px) {
+  :root { --bar-h: 64px; }
+  #title { font-size: 22px; }
+  #count { font-size: 15px; }
+  #list { max-width: 960px; }
+  .hit { padding: 20px 32px; gap: 20px; }
+  .meta { font-size: 13.5px; margin-bottom: 5px; gap: 8px; }
+  .meta .fav, .nav-item img { width: 18px; height: 18px; }
+  .row h3 { font-size: 19px; line-height: 1.32; }
+  .snip { font-size: 16px; line-height: 1.5; margin-top: 5px; }
+  .thumb { width: 104px; height: 104px; border-radius: 10px; }
+  .L-magazine .thumb { width: 184px; height: 124px; }
+  .day { font-size: 13px; padding: 28px 32px 8px; }
+  .sect { padding: 34px 32px 10px; }
+  .sect a { font-size: 21px; }
+  .sect .n, .sect .more { font-size: 14.5px; }
+  .hit.line { padding: 12px 32px; grid-template-columns: 18px minmax(120px, 190px) minmax(0, 1fr) auto; }
+  .hit.line .ttl { font-size: 16.5px; }
+  .hit.line .src, .hit.line .tm { font-size: 14px; }
+  #list.L-cards { max-width: 1480px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 22px; padding: 28px 32px 0; }
+  .L-cards .hit > div { padding: 14px 18px 0; }
+  .L-cards .row h3 { font-size: 18px; }
+
+  /* Reading view */
+  .actions { padding: 2px 32px 16px; gap: 10px; }
+  .pill { height: 40px; font-size: 14.5px; padding: 0 16px; }
+  .body { padding: 6px 32px 32px; font-size: 18px; }
+  .body .byline { font-size: 14.5px; margin-bottom: 18px; }
+  .body.full { font-size: 19.5px; line-height: 1.7; max-width: 760px; }
+  .body.full h1 { font-size: 27px; } .body.full h2 { font-size: 24px; } .body.full h3 { font-size: 21px; }
+  .body .hero { max-height: 540px; border-radius: 12px; margin: 8px 0 22px; }
+  .body.full figcaption { font-size: 14.5px; }
+
+  #stickyhead { padding: 10px 24px 11px 32px; }
+  #stickyhead .hs { font-size: 13px; }
+  #stickyhead .ht { font-size: 16.5px; }
+  .end b { font-size: 18px; }
+  .nav-item { font-size: 15px; min-height: 36px; }
+}
+@media (min-width: 1600px) {
+  #list { max-width: 1040px; }
+}

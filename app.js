@@ -575,6 +575,15 @@ function updateCloseUi() {
   }
   fab.hidden = !inStory; // Close button: whenever an open story is on screen
   head.hidden = !show;   // sticky headline: once the real headline is gone
+  // On wide screens, keep both next to the story column instead of the window edges.
+  if (row && innerWidth >= 1100) {
+    const lr = $('#list').getBoundingClientRect();
+    fab.style.right = `${Math.max(16, innerWidth - lr.right + 24)}px`;
+    head.style.left = `${lr.left}px`;
+    head.style.right = `${Math.max(0, innerWidth - lr.right)}px`;
+  } else {
+    fab.style.right = head.style.left = head.style.right = '';
+  }
   if (show && head.dataset.id !== S.open) {
     const it = S.byId.get(S.open);
     const m = S.meta.get(it?.feed);
@@ -1072,7 +1081,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '19';
+const APP_VERSION = '20';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
