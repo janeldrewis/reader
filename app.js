@@ -664,18 +664,24 @@ async function reload() {
   reloading = true;
   const btn = document.querySelector('[data-act="reload"]');
   btn.classList.add('spin');
+  // Visible "working" state: progress bar under the top bar, list faded,
+  // end-of-list button shows Refreshing…  Kept on screen at least 600 ms.
+  document.body.classList.add('refreshing');
+  document.querySelectorAll('.endbtn').forEach((b) => { b.disabled = true; b.innerHTML = '<span class="spinner"></span>Refreshing…'; });
+  const minShow = new Promise((r) => setTimeout(r, 600));
   const before = new Set(S.items.map((it) => it.id));
   try {
     await saveState();
     S.pending = null; $('#newbar').hidden = true;
     await loadAll();
+    await minShow;
     S.sessionRead.clear(); S.limit = 120; S.open = null;
     render();
     window.scrollTo({ top: 0 });
     const fresh = S.items.filter((it) => !before.has(it.id) && !isRead(it.id)).length;
     toast(fresh ? `${fresh} new ${fresh === 1 ? 'story' : 'stories'}` : 'You’re up to date');
   } catch (e) { handleErr(e); }
-  finally { btn.classList.remove('spin'); reloading = false; }
+  finally { btn.classList.remove('spin'); document.body.classList.remove('refreshing'); reloading = false; }
   autoFetch(); // new stories from it show up in the bar about a minute later
 }
 function handleErr(e) {
@@ -1081,7 +1087,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '20';
+const APP_VERSION = '21';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
