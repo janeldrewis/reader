@@ -993,10 +993,19 @@ document.addEventListener('click', (e) => {
     case 'settings':
       $('#set-repo').textContent = cfg.repo;
       $('#set-last').textContent = S.newestSeen ? new Date(S.newestSeen).toLocaleString() : '—';
+      $('#set-theme').value = store.get('reader.theme', '') || '';
       $('#settings').showModal();
       break;
   }
 });
+// Theme: '' follows the system (Paper / Night); otherwise pinned.
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { if (t) m.setAttribute('content', bg); else m.setAttribute('content', m.media.includes('dark') ? '#121212' : '#fbfaf7'); });
+}
+applyTheme(store.get('reader.theme', '') || '');
+$('#set-theme').addEventListener('change', (e) => { store.set('reader.theme', e.target.value); applyTheme(e.target.value); });
 $('#scrim').addEventListener('click', () => { document.body.classList.remove('drawer'); $('#scrim').hidden = true; });
 $('#newbar').addEventListener('click', () => { applyPending(); window.scrollTo(0, 0); });
 $('#signout').addEventListener('click', () => { store.del('reader.cfg'); location.reload(); });
@@ -1087,7 +1096,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '21';
+const APP_VERSION = '22';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });

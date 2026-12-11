@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Reader</title>
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121314" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+<script>try{var t=JSON.parse(localStorage.getItem("reader.theme"));if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -13,7 +14,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="preload" href="fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <div id="app" hidden>
@@ -96,6 +98,7 @@
   </form>
   <div class="kv"><span class="muted">Data repo</span><span id="set-repo"></span></div>
   <div class="kv"><span class="muted">Last fetch</span><span id="set-last"></span></div>
+  <div class="kv"><label for="set-theme" class="muted" style="margin:0;font-size:14px">Theme</label><select id="set-theme"><option value="">Automatic (Paper / Night)</option><option value="paper">Paper</option><option value="sepia">Sepia</option><option value="night">Night</option></select></div>
   <h3>Shortcuts</h3>
   <div class="keys">
     <span><kbd>j</kbd> <kbd>k</kbd> next / previous</span>
@@ -114,7 +117,7 @@
 <div id="menu" role="menu" hidden></div>
 <div id="toast" role="status" hidden></div>
 
-<script src="purify.min.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="purify.min.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>
