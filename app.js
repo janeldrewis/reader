@@ -160,6 +160,7 @@ function setStar(id, on) {
   if (on) { S.starred.add(id); S.adds.star.add(id); S.removes.star.delete(id); }
   else { S.starred.delete(id); S.removes.star.add(id); S.adds.star.delete(id); }
   queueSave(400);
+  renderNav();
 }
 
 let saveTimer = null, saving = null;
@@ -323,7 +324,7 @@ function renderNav() {
   const n = (x) => (x ? `<span class="n">${x > 999 ? '999+' : x}</span>` : '');
   const item = (hash, label, count, extra = '') =>
     `<a class="nav-item${S.view === hash ? ' on' : ''}${count === 0 ? ' zero' : ''}" href="#${esc(hash)}">${extra}<span class="t">${esc(label)}</span>${n(count)}</a>`;
-  let html = item('all', 'All items', c.all) + item('starred', 'Starred', null) + item('recent', 'Recently read', null);
+  let html = item('all', 'All items', c.all) + item('starred', 'Starred', S.items.reduce((k, it) => k + (S.starred.has(it.id) ? 1 : 0), 0)) + item('recent', 'Recently read', null);
   html += '<div class="nav-label">Folders</div>';
   for (const f of S.sources.folders || []) {
     const open = S.openFolders.has(f.name);
@@ -1127,7 +1128,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '23';
+const APP_VERSION = '24';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
