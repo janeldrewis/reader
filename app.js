@@ -21,6 +21,7 @@ const ICON = {
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
 };
 
 /* ---------------- GitHub API ---------------- */
@@ -401,7 +402,8 @@ function bodyHtml(it, img) {
   const info = full ? `<div class="byline">${[full.byline, full.words ? `${Math.max(1, Math.round(full.words / 230))} min read` : ''].filter(Boolean).map(esc).join(' · ')}</div>` : '';
   return `<div class="actions">${link ? `<a class="pill" href="${esc(link)}" target="_blank" rel="noopener" data-act="orig">${ICON.ext}Open article</a>` : ''}
   <button class="pill${starred ? ' on' : ''}" data-act="star">${ICON.star}${starred ? 'Starred' : 'Star'}</button>
-  <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button></div>
+  <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button>
+  <button class="pill more" data-act="more" aria-label="More" aria-haspopup="menu">${ICON.more}</button></div>
   <div class="body${full ? ' full' : ''}">${info}${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}${pending ? '<p class="loading">Loading full article…</p>' : ''}</div>`;
 }
 function fixBodyLinks(el) {
@@ -627,6 +629,10 @@ const MENUS = {
     ['Older than 1 day', () => markAll(DAY)],
     ['Older than 1 week', () => markAll(7 * DAY)],
   ],
+  more: () => {
+    const m = S.meta.get(S.byId.get(S.menuItem)?.feed);
+    return m ? [[`Unsubscribe from ${m.title}…`, () => askUnsub(m)]] : [['Source not found', () => {}]];
+  },
   layout: () => [['titles', 'Title only'], ['magazine', 'Magazine'], ['cards', 'Cards']].map(([k, label]) => [
     label, () => { S.layout = k; store.set('reader.layout', k); S.limit = 120; render({ keepScroll: true }); }, S.layout === k,
   ]),
@@ -645,7 +651,7 @@ function openMenu(name, btn) {
   m.querySelector('button')?.focus();
 }
 function closeMenu() { $('#menu').hidden = true; }
-document.addEventListener('click', (e) => { if (!e.target.closest('#menu, [data-act="markall"], [data-act="layout"]')) closeMenu(); }, true);
+document.addEventListener('click', (e) => { if (!e.target.closest('#menu, [data-act="markall"], [data-act="layout"], [data-act="more"]')) closeMenu(); }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 
 let toastTimer;
@@ -736,11 +742,35 @@ async function saveSources(note) {
     render({ keepScroll: true });
     $('#src-status').textContent = 'Saved. New feeds appear in a minute or two.';
     setTimeout(() => loadAll({ quiet: true }).catch(() => {}), 90000);
+    return true;
   } catch (e) {
     $('#src-status').textContent = 'Couldn’t save.';
     handleErr(e);
+    return false;
   }
 }
+
+// Unsubscribe from an open story's "…" menu, always behind a confirm step.
+let unsubTarget = null;
+function askUnsub(m) {
+  unsubTarget = m;
+  $('#unsub-name').textContent = m.title;
+  $('#unsub').showModal();
+  $('#unsub-cancel').focus();
+}
+$('#unsub-cancel').addEventListener('click', () => $('#unsub').close());
+$('#unsub-go').addEventListener('click', async () => {
+  const m = unsubTarget;
+  if (!m) return;
+  const go = $('#unsub-go');
+  go.disabled = true; go.textContent = 'Unsubscribing…';
+  draft = structuredClone(S.sources);
+  for (const f of draft.folders || []) f.feeds = f.feeds.filter((s) => feedIdOf(s.url) !== m.id);
+  const ok = await saveSources(`Remove ${host(m.url)}`);
+  go.disabled = false; go.textContent = 'Unsubscribe';
+  $('#unsub').close();
+  if (ok) { if (S.open && S.byId.get(S.open)?.feed === m.id) S.open = null; render({ keepScroll: true }); toast(`Unsubscribed from ${m.title}`); }
+});
 function exportOpml() {
   const x = (s) => esc(s);
   let body = '';
@@ -989,6 +1019,7 @@ document.addEventListener('click', (e) => {
     case 'closestory': closeOpenStory(); break;
     case 'markall': openMenu('markall', t); break;
     case 'layout': openMenu('layout', t); break;
+    case 'more': S.menuItem = id; openMenu('more', t); break;
     case 'sources': openSources(); break;
     case 'settings':
       $('#set-repo').textContent = cfg.repo;
@@ -1096,7 +1127,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '22';
+const APP_VERSION = '23';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
