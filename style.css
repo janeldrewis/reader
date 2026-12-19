@@ -521,3 +521,7 @@ dialog.confirm p { margin: 0; color: var(--muted); font-size: 14.5px; line-heigh
   #bar { padding-left: 6px; }
   #stickyhead { left: 0; }
 }
+
+/* A row sliding right (swipe to star) must not widen the page, or iPhone
+   Safari zooms the whole page out to fit it. */
+#list, #main { overflow-x: clip; }
