@@ -45,7 +45,10 @@ async function gh(path, { method = 'GET', body, raw = false, token = cfg?.token,
   // GitHub's API can hand back a cached copy for up to a minute; a unique
   // query string on reads always gets the newest data.
   const url = `${API}/repos/${repo}${path}` + (method === 'GET' ? `${path.includes('?') ? '&' : '?'}t=${Date.now()}` : '');
-  const res = await fetch(url, {
+  let res;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(url, {
     method,
     cache: 'no-store',
     headers: {
@@ -55,10 +58,19 @@ async function gh(path, { method = 'GET', body, raw = false, token = cfg?.token,
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
-  });
+      });
+    } catch (e) {
+      // Network dropped: try reads once more before giving up.
+      if (method === 'GET' && attempt === 0) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      const err = new Error('network'); err.network = true; throw err;
+    }
+    if (method === 'GET' && attempt === 0 && (res.status >= 500 || res.status === 429)) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+    break;
+  }
   if (!res.ok) {
     const err = new Error(`GitHub ${res.status}`);
     err.status = res.status;
+    err.limited = res.headers.get('x-ratelimit-remaining') === '0';
     try { err.detail = (await res.json()).message; } catch {}
     throw err;
   }
@@ -93,6 +105,7 @@ const S = {
   newestSeen: 0, pending: null,
   layout: store.get('reader.layout', 'magazine'),
   articles: new Map(), articleMiss: new Set(), articleIndex: null,
+  text: new Map(), textBusy: new Set(), textDone: new Set(), // feed text, loaded from data/text/<c>.json when needed
 };
 
 function buildMeta() {
@@ -378,6 +391,25 @@ function readingHtml(it, img, m) {
 }
 const PAYWALL = /(^|\.)(nytimes\.com|theathletic\.com|wsj\.com|news\.google\.com|bloomberg\.com|ft\.com|washingtonpost\.com|economist\.com)$/i;
 const canHaveArticle = (it) => /^https?:/.test(it.link || '') && !PAYWALL.test(host(it.link)) && (!S.articleIndex || S.articleIndex.has(it.id));
+// Feed text for a story lives in data/text/<first character of id>.json
+// (16 files, ~450 KB each), fetched only when needed.
+const shardLoads = new Map();
+function loadShard(c) {
+  if (shardLoads.has(c)) return shardLoads.get(c);
+  const p = getRaw(`data/text/${c}.json`, {})
+    .then((map) => { for (const [id, html] of Object.entries(map)) S.text.set(id, html); })
+    .catch(() => {})
+    .finally(() => shardLoads.delete(c));
+  shardLoads.set(c, p);
+  return p;
+}
+async function loadText(id) {
+  if (S.textBusy.has(id) || S.textDone.has(id)) return;
+  S.textBusy.add(id);
+  await loadShard(id[0]);
+  S.textBusy.delete(id); S.textDone.add(id); // even if it failed: show the summary, don't loop
+  if (S.open === id) pinRow(id, () => rerenderRow(id));
+}
 async function loadArticle(id) {
   if (S.articles.has(id) || S.articleMiss.has(id)) return;
   S.articleMiss.add(id); // also marks "in flight"
@@ -404,7 +436,10 @@ function bodyHtml(it, img) {
   const full = S.articles.get(it.id);
   const pending = !full && canHaveArticle(it) && !S.articleMiss.has(it.id);
   if (pending) setTimeout(() => loadArticle(it.id));
-  let content = full ? full.html : (it.content || it.snippet || '');
+  const text = it.content || S.text.get(it.id);
+  const textPending = !full && !text && it.t && !S.textDone.has(it.id);
+  if (textPending) setTimeout(() => loadText(it.id));
+  let content = full ? full.html : (text || it.snippet || '');
   if (window.DOMPurify) {
     content = DOMPurify.sanitize(content, { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'class', 'id', 'width', 'height'] });
   } else content = esc(it.snippet || '');
@@ -416,7 +451,7 @@ function bodyHtml(it, img) {
   <button class="pill${starred ? ' on' : ''}" data-act="star">${ICON.star}${starred ? 'Starred' : 'Star'}</button>
   <button class="pill" data-act="unread">${ICON.dot}${isRead(it.id) ? 'Keep unread' : 'Mark read'}</button>
   <button class="pill more" data-act="more" aria-label="More" aria-haspopup="menu">${ICON.more}</button></div>
-  <div class="body${full ? ' full' : ''}">${info}${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}${pending ? '<p class="loading">Loading full article…</p>' : ''}</div>`;
+  <div class="body${full ? ' full' : ''}">${info}${img && !hasImg ? `<img class="hero" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}${content}${pending || textPending ? '<p class="loading">Loading full article…</p>' : ''}</div>`;
 }
 function fixBodyLinks(el) {
   el.querySelectorAll('.body a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
@@ -719,7 +754,12 @@ function handleErr(e) {
   console.error(e);
   if (e.status === 401) { toast('Your access key was rejected'); return showSetup('That key didn’t work. It may have expired.'); }
   if (e.status === 404) { toast('Can’t see the data repo with this key'); return; }
-  toast('Couldn’t reach GitHub');
+  if (e.network || !navigator.onLine) return toast('No connection: couldn’t reach GitHub');
+  if (e.status === 429 || e.limited) return toast('GitHub’s limit reached. Try again in a few minutes');
+  if (e.status === 403) return toast('Your key doesn’t have permission for that');
+  if (e.status === 409 || e.status === 422) return toast('Clashed with a change from another device. Try again');
+  if (e.status >= 500) return toast(`GitHub is having trouble (${e.status}). Try again soon`);
+  toast(e.status ? `Couldn’t load from GitHub (${e.status})` : 'Something went wrong loading your stories');
 }
 
 /* ---------------- Sources ---------------- */
@@ -999,6 +1039,9 @@ async function prefetchArticles() {
       try { S.articles.set(it.id, JSON.parse(await gh(`/contents/${encodeURIComponent(it.id)}.json?ref=articles`, { raw: true }))); } catch {}
     }
   }));
+  // Feed text for unread stories without a full article, so they read offline too.
+  const need = new Set(S.items.filter((it) => it.t && !isRead(it.id) && !S.articles.has(it.id) && !S.text.has(it.id)).map((it) => it.id[0]));
+  for (const c of need) await loadShard(c);
   prefetching = false;
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -1171,7 +1214,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '28';
+const APP_VERSION = '29';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
