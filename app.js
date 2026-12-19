@@ -219,7 +219,11 @@ async function loadAll({ quiet = false } = {}) {
   if (quiet && S.items.length) {
     const fresh = items.filter((it) => (it.firstSeen || 0) > S.newestSeen && !S.readSet.has(it.id));
     S.pending = items;
-    if (fresh.length) showNewBar(fresh.length);
+    if (fresh.length && !document.querySelector('#list .row') && !reloading) {
+      // Nothing on screen to disturb ("All caught up"): show them right away.
+      applyPending(); window.scrollTo(0, 0);
+      toast(`${fresh.length} new ${fresh.length === 1 ? 'story' : 'stories'}`);
+    } else if (fresh.length) showNewBar(fresh.length);
     else { S.pending = null; setItems(mergeKeep(items)); renderNav(); } // swap data quietly; never redraw under the reader
     return;
   }
@@ -679,6 +683,15 @@ async function reload() {
   const before = new Set(S.items.map((it) => it.id));
   try {
     await saveState();
+    // Check the sources first (unless that happened in the last 15 minutes),
+    // and wait for it, so the result below includes what it found.
+    let run = await latestRun();
+    const busy = run && run.status !== 'completed';
+    if (navigator.onLine && (busy || !run || Date.now() - Date.parse(run.created_at) > REFRESH_GAP)) {
+      document.querySelectorAll('.endbtn').forEach((b) => { b.innerHTML = '<span class="spinner"></span>Checking sources…'; });
+      toast('Checking sources…');
+      run = busy ? await waitForRun(run.id) : await fetchNow();
+    }
     S.pending = null; $('#newbar').hidden = true;
     await loadAll();
     await minShow;
@@ -686,10 +699,14 @@ async function reload() {
     render();
     window.scrollTo({ top: 0 });
     const fresh = S.items.filter((it) => !before.has(it.id) && !isRead(it.id)).length;
-    toast(fresh ? `${fresh} new ${fresh === 1 ? 'story' : 'stories'}` : 'You’re up to date');
+    toast(fresh ? `${fresh} new ${fresh === 1 ? 'story' : 'stories'}` : `You’re up to date${run ? ' · checked ' + ago(run.updated_at || run.created_at) : ''}`);
+    loadArticleIndex();
   } catch (e) { handleErr(e); }
   finally { btn.classList.remove('spin'); document.body.classList.remove('refreshing'); reloading = false; }
-  autoFetch(); // new stories from it show up in the bar about a minute later
+}
+function ago(ts) {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(ts)) / 60e3));
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 }
 function handleErr(e) {
   console.error(e);
@@ -903,34 +920,52 @@ let autoFetchWarned = false;
 // Fetch on open or refresh, unless a fetch (scheduled, or from any device)
 // started within the last hour.
 const FETCH_GAP = 60 * 60e3;
+// Tapping Refresh checks the sources if they haven't been checked in 15 min.
+// (GitHub bills each check as a minute; this keeps well inside the free 2,000.)
+const REFRESH_GAP = 15 * 60e3;
+async function latestRun() {
+  try { return (await gh('/actions/workflows/fetch.yml/runs?per_page=1')).workflow_runs?.[0] || null; }
+  catch { return null; }
+}
 async function lastFetchAt() {
-  let t = store.get('reader.lastDispatch', 0);
-  try {
-    const r = await gh('/actions/workflows/fetch.yml/runs?per_page=1');
-    const run = r.workflow_runs?.[0];
-    if (run) t = Math.max(t, Date.parse(run.created_at) || 0);
-  } catch {}
-  return t;
+  const run = await latestRun();
+  return Math.max(store.get('reader.lastDispatch', 0), run ? Date.parse(run.created_at) || 0 : 0);
+}
+// Wait for a fetch run to finish (a run takes about 30 s; give up after 2 min).
+async function waitForRun(id) {
+  const until = Date.now() + 120e3;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 4000));
+    try { const run = await gh(`/actions/runs/${id}`); if (run.status === 'completed') return run; } catch {}
+  }
+  return null;
+}
+// Start a fetch now and wait for it. Returns the finished run, or null.
+async function fetchNow() {
+  const asked = Date.now() - 5000;
+  store.set('reader.lastDispatch', Date.now());
+  try { await gh('/actions/workflows/fetch.yml/dispatches', { method: 'POST', body: { ref: 'main' } }); }
+  catch (e) {
+    if (e.status === 403 && !autoFetchWarned) { autoFetchWarned = true; toast('To check sources, your key needs Actions: Read and write'); }
+    return null;
+  }
+  // The new run takes a few seconds to show up in the list.
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 2500));
+    const run = await latestRun();
+    if (run && Date.parse(run.created_at) >= asked) return run.status === 'completed' ? run : waitForRun(run.id);
+  }
+  return null;
 }
 async function autoFetch() {
   if (!navigator.onLine) return;
   if (Date.now() - store.get('reader.lastDispatch', 0) < FETCH_GAP) return;
   if (Date.now() - (await lastFetchAt()) < FETCH_GAP) return;
-  store.set('reader.lastDispatch', Date.now());
   const btn = document.querySelector('[data-act="reload"]');
-  try {
-    await gh('/actions/workflows/fetch.yml/dispatches', { method: 'POST', body: { ref: 'main' } });
-  } catch (e) {
-    if (e.status === 403 && !autoFetchWarned) { autoFetchWarned = true; toast('To fetch on open, your key needs Actions: Read and write'); }
-    return;
-  }
   btn.classList.add('spin');
-  // A run takes about half a minute; check twice for what it brought in.
-  for (const wait of [45000, 45000]) {
-    await new Promise((r) => setTimeout(r, wait));
-    try { await loadAll({ quiet: true }); loadArticleIndex(); } catch {}
-  }
+  const run = await fetchNow();
   btn.classList.remove('spin');
+  if (run && !reloading) { try { await loadAll({ quiet: true }); loadArticleIndex(); } catch {} }
 }
 
 /* ---------------- Offline reading ---------------- */
@@ -1128,7 +1163,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '24';
+const APP_VERSION = '25';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
