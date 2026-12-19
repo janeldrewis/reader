@@ -359,15 +359,22 @@ function rowHtml(it) {
   let h = `<article class="row${read ? ' read' : ''}${open ? ' open' : ''}${S.sel === it.id ? ' sel' : ''}" data-id="${esc(it.id)}">`;
   if (S.layout === 'titles') {
     h += `<button class="hit line" data-act="toggle">${fav ? `<img class="fav" src="${esc(fav)}" alt="" loading="lazy">` : '<span></span>'}<span class="src">${esc(m.title)}</span><span class="ttl">${S.starred.has(it.id) ? `<span class="st">${ICON.star}</span>` : ''}${esc(it.title)}</span><span class="tm">${esc(timeAgo(it.published))}</span></button>`;
-    if (open) h += bodyHtml(it, img);
+    if (open) h += readingHtml(it, img, m);
     return h + '</article>';
   }
   h += `<button class="hit" data-act="toggle"><div><div class="meta">${fav ? `<img class="fav" src="${esc(fav)}" alt="" loading="lazy">` : ''}<span class="src">${esc(m.title)}</span><span>·</span><span>${esc(timeAgo(it.published))}</span>${S.starred.has(it.id) ? `<span class="st">${ICON.star}</span>` : ''}</div>`;
   h += `<h3>${esc(it.title)}</h3>${it.snippet ? `<p class="snip">${esc(it.snippet)}</p>` : ''}</div>`;
   h += img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span></span>';
   h += '</button>';
-  if (open) h += bodyHtml(it, img);
+  if (open) h += readingHtml(it, img, m);
   return h + '</article>';
+}
+// The open story. Inline under its headline normally; on a sideways iPhone Duo
+// (or any landscape screen 760–1099 px wide) it fills the reading pane on the
+// right, with its own header (.rhead, hidden otherwise).
+function readingHtml(it, img, m) {
+  return `<div class="reading"><div class="rhead"><div class="meta"><span class="src">${esc(m.title)}</span><span>·</span><span>${esc(timeAgo(it.published))}</span></div>`
+    + `<button class="icon rclose" data-act="toggle" aria-label="Close story">${ICON.x}</button><h2>${esc(it.title)}</h2></div>${bodyHtml(it, img)}</div>`;
 }
 const PAYWALL = /(^|\.)(nytimes\.com|theathletic\.com|wsj\.com|news\.google\.com|bloomberg\.com|ft\.com|washingtonpost\.com|economist\.com)$/i;
 const canHaveArticle = (it) => /^https?:/.test(it.link || '') && !PAYWALL.test(host(it.link)) && (!S.articleIndex || S.articleIndex.has(it.id));
@@ -838,7 +845,8 @@ function importOpml(text) {
   list.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1 || S.view === 'recent') return;
     const row = e.target.closest('.row');
-    if (!row || e.target.closest('a, .actions')) return;
+    // No swiping inside the reading pane (sideways iPhone Duo).
+    if (!row || e.target.closest('a, .actions') || (e.target.closest('.reading') && getComputedStyle(e.target.closest('.reading')).position === 'fixed')) return;
     const t = e.touches[0];
     sw = { row, x0: t.clientX, y0: t.clientY, dx: 0, dir: 0, bg: null };
   }, { passive: true });
@@ -1163,7 +1171,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadAll({ quiet:
 /* ---------------- Self-update ---------------- */
 // Home-screen apps hold onto old files. On open, compare against version.json
 // (never cached) and reload with a fresh URL when a newer build is out.
-const APP_VERSION = '25';
+const APP_VERSION = '26';
 async function checkUpdate() {
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
