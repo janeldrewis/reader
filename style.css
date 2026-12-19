@@ -506,18 +506,19 @@ dialog.confirm p { margin: 0; color: var(--muted); font-size: 14.5px; line-heigh
   #list.L-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 16px 20px env(safe-area-inset-bottom); }
 }
 
-/* Unfolded, turned sideways (~890 px wide): folders | stories | reading pane */
+/* Unfolded, turned sideways (~890 px wide): stories | reading pane */
 @media (min-width: 760px) and (max-width: 1099px) and (orientation: landscape) {
-  :root { --side-w: 176px; --list-w: calc((100vw - var(--side-w)) * 0.42); }
-  #app { grid-template-columns: var(--side-w) minmax(0, 1fr); }
-  #side { position: sticky; inset: auto; top: 0; width: auto; height: 100dvh; transform: none; z-index: auto; box-shadow: none; }
-  #scrim { display: none !important; }
-  .only-mobile { display: none !important; }
-  .side-foot { display: flex; flex-direction: column; }
-  .side-top { padding: 0 14px; }
-  #nav { padding: 4px 6px 16px; }
-  .nav-item { font-size: 14px; }
-  #bar { padding-left: 16px; }
+  /* Two columns: folders stay behind the menu button, as on a phone */
+  :root { --side-w: 0px; --list-w: 40vw; }
+  #app { grid-template-columns: minmax(0, 1fr); }
+  #side {
+    position: fixed; inset: 0 auto 0 0; width: min(300px, 84vw); height: auto; z-index: 30;
+    transform: translateX(-102%); transition: transform .22s ease; box-shadow: none;
+  }
+  body.drawer #side { transform: none; box-shadow: 0 0 40px rgb(0 0 0 / .2); }
+  #scrim { position: fixed; inset: 0; z-index: 25; background: rgb(0 0 0 / .3); }
+  .only-mobile { display: grid; }
+  #bar { padding-left: 6px; }
 
   #list, #list.L-cards { margin: 0; width: var(--list-w); max-width: none; border-right: 1px solid var(--line); min-height: calc(100dvh - var(--bar-h)); }
   .hit { padding: 12px 16px; gap: 10px; }
